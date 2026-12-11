@@ -1,0 +1,79 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads
+  namespace: study-companion
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: study-companion-api
+  namespace: study-companion
+spec:
+  replicas: 1               # 1 for now: the uploads volume can only attach to one pod
+  selector:
+    matchLabels:
+      app: study-companion-api
+  template:
+    metadata:
+      labels:
+        app: study-companion-api
+    spec:
+      securityContext:
+        runAsUser: 1000     # the appuser from your Dockerfile
+        fsGroup: 1000       # make the uploads volume writable by that user
+      containers:
+        - name: api
+          image: study-companion-api:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: postgres-credentials
+          env:
+            - name: DATABASE_URL
+              value: postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@study-companion-postgres:5432/$(POSTGRES_DB)
+            - name: UPLOAD_DIR
+              value: /data/uploads
+          volumeMounts:
+            - name: uploads
+              mountPath: /data/uploads
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: uploads
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: study-companion-api
+  namespace: study-companion
+spec:
+  selector:
+    app: study-companion-api
+  ports:
+    - port: 8000
+      targetPort: 8000
