@@ -90,6 +90,32 @@ def as_utc(value: datetime) -> datetime:
         return value.replace(tzinfo=timezone.utc)
     return value
 
+def get_reminder_or_404(session: Session, reminder_id: int) -> Reminder:
+    reminder = session.get(Reminder, reminder_id)
+    if not reminder:
+        raise HTTPException(status_code=404, detail="Reminder not found")
+    return reminder
+
+
+def sync_reminders(session: Session, assignment: Assignment) -> None:
+    # Called after an assignment's due date changes. Doesn't commit: the caller
+    # commits once, so the new due date and its reminders are saved together.
+    now = datetime.now(timezone.utc)
+
+    # Due date cleared: nothing left to remind about. Sent reminders stay as history.
+    if assignment.due_date is None:
+        for reminder in assignment.reminders:
+            if reminder.sent_at is None:
+                session.delete(reminder)
+        return
+
+    due = as_utc(assignment.due_date)
+    for reminder in assignment.reminders:
+        reminder.remind_at = due - timedelta(minutes=reminder.minutes_before)
+        if reminder.remind_at > now:
+            reminder.sent_at = None  # re-arm: it has a new future time to fire
+        session.add(reminder)
+
 # ---------- classes ----------
 
 #get all classes
@@ -280,7 +306,11 @@ def get_assignment(assignment_id: int, session: SessionDep):
 @app.patch("/assignments/{assignment_id}", response_model=AssignmentPublic)
 def update_assignment(assignment_id: int, assignment: AssignmentUpdate, session: SessionDep):
     db_assignment = get_assignment_or_404(session, assignment_id)
-    db_assignment.sqlmodel_update(assignment.model_dump(exclude_unset=True))
+    changes = assignment.model_dump(exclude_unset=True)
+    db_assignment.sqlmodel_update(changes)
+    # "in changes" (not .get) so sending due_date: null counts as a change
+    if "due_date" in changes:
+        sync_reminders(session, db_assignment)
     session.add(db_assignment)
     session.commit()
     session.refresh(db_assignment)
@@ -341,3 +371,21 @@ def add_reminder(assignment_id: int, reminder: ReminderCreate, session: SessionD
     session.commit()
     session.refresh(db_reminder)
     return db_reminder
+
+#list an assignments reminders
+@app.get("/assignments/{assignment_id}/reminders", response_model=list[ReminderPublic])
+def list_reminder(assignment_id: int, session: SessionDep):
+    get_assignment_or_404(session, assignment_id)
+    statement = (
+        select(Reminder)
+        .where(Reminder.assignment_id == assignment_id)
+        .order_by(col(Reminder.remind_at))
+    )
+
+    return session.exec(statement).all()
+
+@app.delete("/reminders/{reminder_id}", status_code=204)
+def delete_reminder(reminder_id: int, session: SessionDep):
+    reminder = get_reminder_or_404(session, reminder_id)
+    session.delete(reminder)
+    session.commit()
