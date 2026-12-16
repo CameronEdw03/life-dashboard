@@ -1,0 +1,37 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: reminder-sender
+  namespace: study-companion
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 50
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsUser: 1000
+          containers:
+            - name: sender
+              image: study-companion-api:v3
+              imagePullPolicy: IfNotPresent
+              command: ["python", "send_reminders.py"]
+              envFrom:
+                - secretRef:
+                    name: postgres-credentials
+              env:
+                - name: DATABASE_URL
+                  value: postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@study-companion-postgres:5432/$(POSTGRES_DB)
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi
