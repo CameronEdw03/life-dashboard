@@ -34,7 +34,7 @@ export default function Modal({ title, description, onClose, children, variant =
   }, [])
 
   const isPanel = variant === 'panel'
-  const width = { sm: 'max-w-sm', md: 'max-w-md', lg: 'max-w-lg' }[size]
+  const width = { sm: 'max-w-sm', md: 'max-w-md', lg: 'max-w-lg', xl: 'max-w-3xl' }[size]
 
   return (
     <div

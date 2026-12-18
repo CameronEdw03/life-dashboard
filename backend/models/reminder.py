@@ -35,3 +35,15 @@ class ReminderPublic(SQLModel):
     remind_at: datetime
     sent_at: datetime | None
     created_at: datetime
+
+
+# A fired reminder with what the app needs to show it, without extra requests
+class ReminderNotification(SQLModel):
+    id: int
+    assignment_id: int
+    assignment_title: str
+    class_id: int
+    class_subject: str
+    due_date: datetime | None
+    minutes_before: int
+    sent_at: datetime

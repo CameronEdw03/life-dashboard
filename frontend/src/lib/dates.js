@@ -76,3 +76,6 @@ export function formatDuration(minutes) {
   if (mins) parts.push(`${mins} min`)
   return parts.join(' ') || '0 min'
 }
+
+// Quick reminder choices (minutes before the due date), shared by the new-assignment form and the panel
+export const REMINDER_PRESETS = [15, 60, 180, 1440, 2880, 10080]

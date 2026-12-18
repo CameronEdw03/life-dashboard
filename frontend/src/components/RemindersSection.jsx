@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { addReminder, deleteReminder } from '../api'
-import { formatDateTime, formatDuration, parseDate } from '../lib/dates'
+import { REMINDER_PRESETS, formatDateTime, formatDuration, parseDate } from '../lib/dates'
 import { btnSecondaryCompact, errorBox, iconBtnSm, inputSm, sectionTitle, selectSm } from '../lib/ui'
 import { BellIcon, CloseIcon } from './icons'
 
-const PRESETS = [15, 60, 180, 1440, 2880, 10080]
 const UNITS = { minutes: 1, hours: 60, days: 1440 }
 
 export default function RemindersSection({ assignment, reminders, onChange }) {
@@ -82,7 +81,7 @@ export default function RemindersSection({ assignment, reminders, onChange }) {
           )}
 
           <div className="mb-3 flex flex-wrap gap-1.5">
-            {PRESETS.map((minutes) => {
+            {REMINDER_PRESETS.map((minutes) => {
               const passed = due - minutes * 60000 <= now
               const taken = existing.has(minutes)
               return (

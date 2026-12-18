@@ -17,7 +17,7 @@ spec:
         runAsNonRoot: true
       containers:
         - name: frontend
-          image: study-companion-frontend:v6
+          image: study-companion-frontend:v10
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080

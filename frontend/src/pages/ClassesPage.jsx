@@ -5,11 +5,13 @@ import { useClasses } from '../ClassesContext'
 import ClassFormModal from '../components/ClassFormModal'
 import { EmptyState, PageHeader } from '../components/common'
 import { BookIcon, PlusIcon } from '../components/icons'
+import { useToast } from '../components/ToastProvider'
 import { formatRelative, parseDate } from '../lib/dates'
 import { btnPrimary, classColor, errorBox } from '../lib/ui'
 
 export default function ClassesPage() {
   const { classes, error, reload } = useClasses()
+  const { isHidden } = useToast()
   const [assignments, setAssignments] = useState([])
   const [adding, setAdding] = useState(false)
   const navigate = useNavigate()
@@ -22,7 +24,7 @@ export default function ClassesPage() {
   // Per-class summary: how much is still open and what's due next
   const summary = (classId) => {
     const now = new Date()
-    const open = assignments.filter((a) => a.class_id === classId && !a.completed)
+    const open = assignments.filter((a) => a.class_id === classId && !a.completed && !isHidden(`assignment:${a.id}`))
     const overdue = open.filter((a) => a.due_date && parseDate(a.due_date) < now).length
     const next = open.find((a) => a.due_date && parseDate(a.due_date) >= now)
     return { open: open.length, overdue, next }

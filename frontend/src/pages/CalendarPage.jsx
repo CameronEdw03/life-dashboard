@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { listAssignments, upcomingAssignments } from '../api'
+import { listAssignments, upcomingAssignments, updateAssignment } from '../api'
 import { useClasses } from '../ClassesContext'
 import AssignmentFormModal from '../components/AssignmentFormModal'
 import AssignmentPanel from '../components/AssignmentPanel'
 import { EmptyState, PageHeader } from '../components/common'
 import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon } from '../components/icons'
+import { useToast } from '../components/ToastProvider'
 import { addDays, dayKey, formatTime, isSameDay, monthGrid, parseDate, startOfDay } from '../lib/dates'
 import { btnPrimary, btnSecondaryCompact, classColor, errorBox, iconBtn } from '../lib/ui'
 
@@ -13,6 +14,7 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MAX_PER_DAY = 3
 const monthName = new Intl.DateTimeFormat(undefined, { month: 'long' })
 const dayHeading = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' })
+const shortDay = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
 
 // "Overdue", "Today", "Tomorrow", then "Monday, Dec 21"
 function upcomingGroup(due, today) {
@@ -25,11 +27,14 @@ function upcomingGroup(due, today) {
 
 export default function CalendarPage() {
   const { classes } = useClasses()
+  const { toast, isHidden } = useToast()
   const [today] = useState(() => new Date())
   const [month, setMonth] = useState(() => ({ year: today.getFullYear(), month: today.getMonth() }))
   const [assignments, setAssignments] = useState([])
   const [upcoming, setUpcoming] = useState(null)
   const [hidden, setHidden] = useState(() => new Set()) // class ids toggled off
+  const [dragId, setDragId] = useState(null) // assignment being dragged
+  const [dropKey, setDropKey] = useState(null) // day it would land on
   const [error, setError] = useState('')
   const [newFor, setNewFor] = useState(null) // a Date while the "new assignment" dialog is open
   const [openId, setOpenId] = useState(null)
@@ -59,23 +64,23 @@ export default function CalendarPage() {
   const byDay = useMemo(() => {
     const map = new Map()
     for (const a of assignments) {
-      if (hidden.has(a.class_id)) continue
+      if (hidden.has(a.class_id) || isHidden(`assignment:${a.id}`)) continue
       const key = dayKey(parseDate(a.due_date))
       if (!map.has(key)) map.set(key, [])
       map.get(key).push(a)
     }
     return map
-  }, [assignments, hidden])
+  }, [assignments, hidden, isHidden])
 
   const upcomingGroups = useMemo(() => {
     const groups = []
-    for (const a of upcoming ?? []) {
+    for (const a of (upcoming ?? []).filter((x) => !isHidden(`assignment:${x.id}`))) {
       const name = upcomingGroup(parseDate(a.due_date), today)
       if (groups.at(-1)?.name !== name) groups.push({ name, items: [] })
       groups.at(-1).items.push(a)
     }
     return groups
-  }, [upcoming, today])
+  }, [upcoming, today, isHidden])
 
   const classById = useMemo(() => new Map((classes ?? []).map((c) => [c.id, c])), [classes])
 
@@ -92,6 +97,37 @@ export default function CalendarPage() {
       else next.add(id)
       return next
     })
+
+  // Drag-to-reschedule: keep the time of day, change the date. The server moves its reminders too.
+  async function reschedule(a, next, previous, offerUndo) {
+    setAssignments((list) => list.map((x) => (x.id === a.id ? { ...x, due_date: next.toISOString() } : x)))
+    try {
+      await updateAssignment(a.id, { due_date: next.toISOString() })
+      if (offerUndo) {
+        toast({
+          message: `Moved “${a.title}” to ${shortDay.format(next)}`,
+          action: { label: 'Undo', onClick: () => reschedule(a, previous, next, false) },
+        })
+      }
+    } catch (err) {
+      toast({ message: `Couldn’t move it: ${err.message}`, tone: 'error' })
+    }
+    load()
+  }
+
+  function dropOn(day, assignmentId) {
+    const a = assignments.find((x) => x.id === assignmentId)
+    const previous = parseDate(a?.due_date)
+    if (!a || !previous || isSameDay(previous, day)) return
+    const next = new Date(day)
+    next.setHours(previous.getHours(), previous.getMinutes(), 0, 0)
+    reschedule(a, next, previous, true)
+  }
+
+  const endDrag = () => {
+    setDragId(null)
+    setDropKey(null)
+  }
 
   // New assignments from a day default to 11:59 PM that day
   const openNew = (date) => {
@@ -190,8 +226,20 @@ export default function CalendarPage() {
                   <div
                     key={key}
                     onClick={() => hasClasses && openNew(day)}
-                    className={`group min-h-[7.25rem] border-line p-1.5 ${i % 7 !== 6 ? 'border-r' : ''} ${i < 35 ? 'border-b' : ''} ${
-                      inMonth ? '' : 'bg-subtle/40'
+                    onDragOver={(e) => {
+                      if (dragId == null) return
+                      e.preventDefault()
+                      e.dataTransfer.dropEffect = 'move'
+                      if (dropKey !== key) setDropKey(key)
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      const id = Number(e.dataTransfer.getData('text/plain'))
+                      endDrag()
+                      if (id) dropOn(day, id)
+                    }}
+                    className={`group min-h-[7.25rem] border-line p-1.5 transition-colors ${i % 7 !== 6 ? 'border-r' : ''} ${i < 35 ? 'border-b' : ''} ${
+                      dropKey === key ? 'bg-accent-soft shadow-[inset_0_0_0_2px_var(--color-accent)]' : inMonth ? '' : 'bg-subtle/40'
                     } ${hasClasses ? 'cursor-pointer' : ''}`}
                   >
                     <div className="mb-1 flex items-center justify-between px-1">
@@ -209,12 +257,21 @@ export default function CalendarPage() {
                         <li key={a.id}>
                           <button
                             type="button"
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('text/plain', String(a.id))
+                              e.dataTransfer.effectAllowed = 'move'
+                              setDragId(a.id)
+                            }}
+                            onDragEnd={endDrag}
                             onClick={(e) => {
                               e.stopPropagation()
                               setOpenId(a.id)
                             }}
-                            title={`${a.title} · ${classById.get(a.class_id)?.subject ?? ''} · ${formatTime(parseDate(a.due_date))}`}
-                            className="flex items-center gap-1.5 rounded p-0.5 text-left text-xs transition-colors hover:bg-subtle sm:w-full sm:px-1"
+                            title={`${a.title} · ${classById.get(a.class_id)?.subject ?? ''} · ${formatTime(parseDate(a.due_date))} — drag to another day to reschedule`}
+                            className={`flex cursor-grab items-center gap-1.5 rounded p-0.5 text-left text-xs transition-colors hover:bg-subtle active:cursor-grabbing sm:w-full sm:px-1 ${
+                              dragId === a.id ? 'opacity-40' : ''
+                            }`}
                           >
                             <span className={`h-2 w-2 shrink-0 rounded-full sm:h-1.5 sm:w-1.5 ${classColor(a.class_id).dot} ${a.completed ? 'opacity-40' : ''}`} />
                             <span className={`hidden truncate sm:block ${a.completed ? 'text-fg-subtle line-through' : 'text-fg'}`}>{a.title}</span>
@@ -239,6 +296,7 @@ export default function CalendarPage() {
               })}
             </div>
           </div>
+          {hasClasses && <p className="mt-2 hidden text-xs text-fg-subtle sm:block">Drag an assignment to another day to reschedule it. Click a day to add one.</p>}
         </div>
 
         <aside>

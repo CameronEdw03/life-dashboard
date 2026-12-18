@@ -14,9 +14,10 @@ import AssignmentFormModal from '../components/AssignmentFormModal'
 import AssignmentPanel from '../components/AssignmentPanel'
 import { CompleteToggle, EmptyState, PageHeader } from '../components/common'
 import ClassFormModal from '../components/ClassFormModal'
-import { useConfirm } from '../components/ConfirmProvider'
-import { ChevronRightIcon, DownloadIcon, FileIcon, PencilIcon, PlusIcon, TrashIcon } from '../components/icons'
+import { ChevronRightIcon, DownloadIcon, FileIcon, ListIcon, PencilIcon, PlusIcon, TrashIcon } from '../components/icons'
+import PasteAssignmentsModal from '../components/PasteAssignmentsModal'
 import SyllabusPicker, { checkSyllabusFile, formatBytes } from '../components/SyllabusPicker'
+import { useToast } from '../components/ToastProvider'
 import { formatDateTime, formatRelative, formatShortDate, parseDate } from '../lib/dates'
 import { badge, btnDanger, btnPrimary, btnSecondary, categoryLabel, classColor, errorBox, iconBtn } from '../lib/ui'
 
@@ -25,7 +26,7 @@ const FILTERS = { open: 'Open', done: 'Completed', all: 'All' }
 export default function ClassDetailPage() {
   const classId = Number(useParams().classId)
   const { classes, reload: reloadClasses } = useClasses()
-  const confirm = useConfirm()
+  const { scheduleDelete, isHidden, toast } = useToast()
   const navigate = useNavigate()
   const location = useLocation()
   const course = classes?.find((c) => c.id === classId)
@@ -36,6 +37,7 @@ export default function ClassDetailPage() {
   const [error, setError] = useState(location.state?.flash ?? '')
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [pasting, setPasting] = useState(false)
   const [openId, setOpenId] = useState(null)
   const [file, setFile] = useState(null)
   const [uploading, setUploading] = useState(false)
@@ -62,21 +64,16 @@ export default function ClassDetailPage() {
   }
   if (!course) return null
 
-  async function removeClass() {
-    const ok = await confirm({
-      title: `Delete ${course.subject}?`,
-      message: 'All of its assignments, reminders, notes and syllabus files will be permanently deleted.',
-      confirmLabel: 'Delete class',
-      danger: true,
+  // Deleting a class takes its assignments, reminders, notes and files with it, so the delete
+  // waits out the Undo window before it's sent
+  function removeClass() {
+    navigate('/classes')
+    scheduleDelete({
+      key: `class:${classId}`,
+      message: `Deleted ${course.subject} and everything in it`,
+      run: () => deleteClass(classId),
+      onDone: reloadClasses,
     })
-    if (!ok) return
-    try {
-      await deleteClass(classId)
-      await reloadClasses()
-      navigate('/classes')
-    } catch (err) {
-      setError(err.message)
-    }
   }
 
   async function toggle(a) {
@@ -106,15 +103,8 @@ export default function ClassDetailPage() {
     }
   }
 
-  async function removeSyllabus(s) {
-    const ok = await confirm({ title: 'Delete syllabus?', message: `${s.original_filename} will be permanently deleted.`, confirmLabel: 'Delete', danger: true })
-    if (!ok) return
-    try {
-      await deleteSyllabus(s.id)
-      await loadSyllabi()
-    } catch (err) {
-      setError(err.message)
-    }
+  function removeSyllabus(s) {
+    scheduleDelete({ key: `syllabus:${s.id}`, message: `Deleted ${s.original_filename}`, run: () => deleteSyllabus(s.id), onDone: loadSyllabi })
   }
 
   async function download(s) {
@@ -125,7 +115,8 @@ export default function ClassDetailPage() {
     }
   }
 
-  const all = assignments ?? []
+  const all = (assignments ?? []).filter((a) => !isHidden(`assignment:${a.id}`))
+  const files = syllabi.filter((s) => !isHidden(`syllabus:${s.id}`))
   const counts = { open: all.filter((a) => !a.completed).length, done: all.filter((a) => a.completed).length, all: all.length }
   const shown = all.filter((a) => (filter === 'all' ? true : filter === 'done' ? a.completed : !a.completed))
   const now = new Date()
@@ -187,9 +178,14 @@ export default function ClassDetailPage() {
                   </button>
                 ))}
               </div>
-              <button type="button" onClick={() => setAdding(true)} className={btnPrimary}>
-                <PlusIcon /> New assignment
-              </button>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setPasting(true)} className={btnSecondary}>
+                  <ListIcon /> Paste list
+                </button>
+                <button type="button" onClick={() => setAdding(true)} className={btnPrimary}>
+                  <PlusIcon /> New assignment
+                </button>
+              </div>
             </div>
 
             <div className="overflow-hidden rounded-lg border border-line bg-surface">
@@ -229,9 +225,9 @@ export default function ClassDetailPage() {
           <section>
             <h2 className="mb-3 flex h-8 items-center text-sm font-semibold text-fg">Syllabus</h2>
             <div className="space-y-3">
-              {syllabi.length > 0 && (
+              {files.length > 0 && (
                 <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
-                  {syllabi.map((s) => (
+                  {files.map((s) => (
                     <li key={s.id} className="flex items-center gap-3 py-2.5 pl-3 pr-1.5">
                       <FileIcon className="h-5 w-5 shrink-0 text-fg-muted" />
                       <div className="min-w-0 flex-1">
@@ -278,6 +274,18 @@ export default function ClassDetailPage() {
           onCreated={() => {
             setAdding(false)
             setFilter('open')
+            loadAssignments()
+          }}
+        />
+      )}
+      {pasting && (
+        <PasteAssignmentsModal
+          classId={classId}
+          onClose={() => setPasting(false)}
+          onCreated={(count) => {
+            setPasting(false)
+            setFilter('open')
+            toast({ message: `Added ${count} ${count === 1 ? 'assignment' : 'assignments'}` })
             loadAssignments()
           }}
         />

@@ -23,7 +23,7 @@ from models.assignment import (
     AssignmentPublic,
     AssignmentUpdate,
 )
-from models.reminder import Reminder, ReminderCreate, ReminderPublic
+from models.reminder import Reminder, ReminderCreate, ReminderNotification, ReminderPublic
 from models.note import Note, NoteCreate, NotePublic, NoteUpdate
 from models.user import Token, User, UserCreate, UserPublic
 
@@ -460,6 +460,41 @@ def list_reminder(assignment_id: int, session: SessionDep, user: CurrentUser):
     )
 
     return session.exec(statement).all()
+
+#reminders the sender has fired since a point in time (default: the last 24 hours), newest first.
+#The frontend polls this to pop up reminders while the app is open.
+@app.get("/reminders/sent", response_model=list[ReminderNotification])
+def sent_reminders(
+    session: SessionDep,
+    user: CurrentUser,
+    since: AwareDatetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+):
+    since = since or datetime.now(timezone.utc) - timedelta(hours=24)
+    statement = (
+        select(Reminder, Assignment, Classes)
+        .join(Assignment, col(Reminder.assignment_id) == Assignment.id)
+        .join(Classes, col(Assignment.class_id) == Classes.id)
+        .where(Classes.user_id == user.id)
+        .where(col(Reminder.sent_at).is_not(None))
+        .where(col(Reminder.sent_at) >= since)
+        .order_by(col(Reminder.sent_at).desc(), col(Reminder.id).desc())
+        .limit(limit)
+    )
+    return [
+        ReminderNotification(
+            id=reminder.id,
+            assignment_id=assignment.id,
+            assignment_title=assignment.title,
+            class_id=course.id,
+            class_subject=course.subject,
+            due_date=assignment.due_date,
+            minutes_before=reminder.minutes_before,
+            sent_at=reminder.sent_at,
+        )
+        for reminder, assignment, course in session.exec(statement).all()
+    ]
+
 
 @app.delete("/reminders/{reminder_id}", status_code=204)
 def delete_reminder(reminder_id: int, session: SessionDep, user: CurrentUser):

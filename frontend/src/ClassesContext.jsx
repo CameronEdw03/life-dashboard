@@ -1,12 +1,16 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { listClasses } from './api'
+import { useToast } from './components/ToastProvider'
 
 // The class list is needed on every page (names and colors on the calendar, the class picker),
 // so it's loaded once here and refreshed after any change
 const ClassesContext = createContext(null)
 
 export function ClassesProvider({ children }) {
-  const [classes, setClasses] = useState(null)
+  const { isHidden } = useToast()
+  const [all, setClasses] = useState(null)
+  // A class with a pending (undoable) delete disappears everywhere at once
+  const classes = useMemo(() => all?.filter((c) => !isHidden(`class:${c.id}`)) ?? null, [all, isHidden])
   const [error, setError] = useState('')
 
   const reload = useCallback(async () => {

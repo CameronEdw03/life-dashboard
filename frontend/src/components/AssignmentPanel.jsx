@@ -10,11 +10,11 @@ import {
 } from '../api'
 import { formatDateTime, formatRelative, fromLocalInput, parseDate, toLocalInput } from '../lib/dates'
 import { CATEGORIES, btnPrimary, btnSecondary, categoryLabel, classColor, errorBox, iconBtn } from '../lib/ui'
-import { useConfirm } from './ConfirmProvider'
 import { CheckIcon, CloseIcon, TrashIcon } from './icons'
 import Modal from './Modal'
 import NotesSection from './NotesSection'
 import RemindersSection from './RemindersSection'
+import { useToast } from './ToastProvider'
 
 const toForm = (a) => ({
   title: a.title,
@@ -29,7 +29,7 @@ const propertyInput =
 // Side panel for one assignment: edit details, mark done, reminders and notes.
 // onChanged lets the page behind it refresh (calendar, class list).
 export default function AssignmentPanel({ assignmentId, classes, onClose, onChanged }) {
-  const confirm = useConfirm()
+  const { scheduleDelete } = useToast()
   const [assignment, setAssignment] = useState(null)
   const [form, setForm] = useState(null)
   const [reminders, setReminders] = useState([])
@@ -88,21 +88,14 @@ export default function AssignmentPanel({ assignmentId, classes, onClose, onChan
     }
   }
 
-  async function remove() {
-    const ok = await confirm({
-      title: 'Delete assignment?',
-      message: `“${assignment.title}” and its reminders and notes will be permanently deleted.`,
-      confirmLabel: 'Delete',
-      danger: true,
+  function remove() {
+    scheduleDelete({
+      key: `assignment:${assignmentId}`,
+      message: `Deleted “${assignment.title}”`,
+      run: () => deleteAssignment(assignmentId),
+      onDone: onChanged,
     })
-    if (!ok) return
-    try {
-      await deleteAssignment(assignmentId)
-      onChanged?.()
-      onClose()
-    } catch (err) {
-      setError(err.message)
-    }
+    onClose()
   }
 
   const due = parseDate(assignment?.due_date)

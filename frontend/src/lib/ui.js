@@ -35,7 +35,6 @@ export const btnSecondaryCompact = `${btnBase} ${compact} ${secondary}`
 export const btnGhost = `${btnBase} ${md} ${ghost}`
 export const btnGhostSm = `${btnBase} ${sm} ${ghost}`
 export const btnDanger = `${btnBase} ${md} text-danger hover:bg-danger-soft`
-export const btnDangerSolid = `${btnBase} ${md} bg-red-600 text-white hover:bg-red-700`
 
 const iconBase = `inline-flex shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-subtle hover:text-fg ${focusRing}`
 export const iconBtn = `${iconBase} h-8 w-8`

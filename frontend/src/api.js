@@ -1,5 +1,6 @@
 // All backend calls go to /api, which the Vite dev proxy (locally) or the Ingress (in Kubernetes)
 // forwards to FastAPI. Same origin as the page, so no CORS is needed.
+// Deletes use keepalive so a delete that's waiting out its Undo window still completes if the tab closes
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api'
 const TOKEN_KEY = 'token'
 
@@ -101,12 +102,12 @@ export const listClasses = () => request('/classes')
 export const getClass = (id) => request(`/classes/${id}`)
 export const createClass = (data) => request('/classes', json('POST', data))
 export const updateClass = (id, data) => request(`/classes/${id}`, json('PATCH', data))
-export const deleteClass = (id) => request(`/classes/${id}`, { method: 'DELETE' })
+export const deleteClass = (id) => request(`/classes/${id}`, { method: 'DELETE', keepalive: true })
 
 // ---------- syllabus ----------
 
 export const listSyllabi = (classId) => request(`/classes/${classId}/syllabus`)
-export const deleteSyllabus = (id) => request(`/syllabus/${id}`, { method: 'DELETE' })
+export const deleteSyllabus = (id) => request(`/syllabus/${id}`, { method: 'DELETE', keepalive: true })
 
 export function uploadSyllabus(classId, file) {
   const form = new FormData()
@@ -135,7 +136,7 @@ export const upcomingAssignments = (days = 14) => request(`/assignments/upcoming
 export const getAssignment = (id) => request(`/assignments/${id}`)
 export const createAssignment = (classId, data) => request(`/classes/${classId}/assignments`, json('POST', data))
 export const updateAssignment = (id, data) => request(`/assignments/${id}`, json('PATCH', data))
-export const deleteAssignment = (id) => request(`/assignments/${id}`, { method: 'DELETE' })
+export const deleteAssignment = (id) => request(`/assignments/${id}`, { method: 'DELETE', keepalive: true })
 export const setAssignmentCompleted = (id, completed) =>
   request(`/assignments/${id}/${completed ? 'complete' : 'incomplete'}`, { method: 'PATCH' })
 
@@ -144,11 +145,12 @@ export const setAssignmentCompleted = (id, completed) =>
 export const listReminders = (assignmentId) => request(`/assignments/${assignmentId}/reminders`)
 export const addReminder = (assignmentId, minutesBefore) =>
   request(`/assignments/${assignmentId}/reminders`, json('POST', { minutes_before: minutesBefore }))
-export const deleteReminder = (id) => request(`/reminders/${id}`, { method: 'DELETE' })
+export const deleteReminder = (id) => request(`/reminders/${id}`, { method: 'DELETE', keepalive: true })
+export const listSentReminders = (since) => request(`/reminders/sent${query({ since })}`)
 
 // ---------- notes ----------
 
 export const listNotes = (assignmentId) => request(`/assignments/${assignmentId}/notes`)
 export const addNote = (assignmentId, body) => request(`/assignments/${assignmentId}/notes`, json('POST', { body }))
 export const updateNote = (id, body) => request(`/notes/${id}`, json('PATCH', { body }))
-export const deleteNote = (id) => request(`/notes/${id}`, { method: 'DELETE' })
+export const deleteNote = (id) => request(`/notes/${id}`, { method: 'DELETE', keepalive: true })

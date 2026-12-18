@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { addNote, deleteNote, updateNote } from '../api'
 import { formatDateTime, formatRelative, parseDate } from '../lib/dates'
 import { btnGhostSm, btnPrimarySm, errorBox, sectionTitle, textarea } from '../lib/ui'
-import { useConfirm } from './ConfirmProvider'
 import { NoteIcon } from './icons'
+import { useToast } from './ToastProvider'
 
 export default function NotesSection({ assignmentId, notes, onChange }) {
-  const confirm = useConfirm()
+  const { scheduleDelete, isHidden } = useToast()
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState(null) // { id, body }
   const [error, setError] = useState('')
@@ -38,10 +38,11 @@ export default function NotesSection({ assignmentId, notes, onChange }) {
     if (await run(() => updateNote(editing.id, editing.body))) setEditing(null)
   }
 
-  async function handleDelete(id) {
-    const ok = await confirm({ title: 'Delete note?', message: 'This can’t be undone.', confirmLabel: 'Delete', danger: true })
-    if (ok) run(() => deleteNote(id))
+  function handleDelete(id) {
+    scheduleDelete({ key: `note:${id}`, message: 'Note deleted', run: () => deleteNote(id), onDone: onChange })
   }
+
+  const shown = notes.filter((n) => !isHidden(`note:${n.id}`))
 
   // Cmd/Ctrl + Enter saves
   const submitOnShortcut = (save) => (e) => {
@@ -55,7 +56,7 @@ export default function NotesSection({ assignmentId, notes, onChange }) {
     <section>
       <h3 className={`${sectionTitle} mb-3 flex items-center gap-2`}>
         <NoteIcon className="h-4 w-4 text-fg-muted" /> Notes
-        {notes.length > 0 && <span className="font-normal text-fg-subtle">{notes.length}</span>}
+        {shown.length > 0 && <span className="font-normal text-fg-subtle">{shown.length}</span>}
       </h3>
       {error && <p className={`${errorBox} mb-3`}>{error}</p>}
 
@@ -76,9 +77,9 @@ export default function NotesSection({ assignmentId, notes, onChange }) {
         </div>
       </form>
 
-      {notes.length > 0 && (
+      {shown.length > 0 && (
         <ul className="mt-4 space-y-4">
-          {notes.map((note) => (
+          {shown.map((note) => (
             <li key={note.id} className="group">
               {editing?.id === note.id ? (
                 <div>

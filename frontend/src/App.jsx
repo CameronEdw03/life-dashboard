@@ -3,14 +3,17 @@ import { BrowserRouter, NavLink, Navigate, Route, Routes, useNavigate } from 're
 import { clearToken, getMe, getToken, setUnauthorizedHandler } from './api'
 import { ClassesProvider, useClasses } from './ClassesContext'
 import ClassFormModal from './components/ClassFormModal'
-import { ConfirmProvider } from './components/ConfirmProvider'
-import { BookIcon, CalendarIcon, LogOutIcon, Logo, PlusIcon } from './components/icons'
+import { ToastProvider, useToast } from './components/ToastProvider'
+import { BookIcon, CalendarIcon, HomeIcon, LogOutIcon, Logo, PlusIcon } from './components/icons'
+import ReminderNotifier from './components/ReminderNotifier'
+import SoundToggle from './components/SoundToggle'
 import ThemeToggle from './components/ThemeToggle'
 import { classColor, iconBtn, iconBtnSm, iconBtnXs } from './lib/ui'
 import AuthPage from './pages/AuthPage'
 import CalendarPage from './pages/CalendarPage'
 import ClassDetailPage from './pages/ClassDetailPage'
 import ClassesPage from './pages/ClassesPage'
+import TodayPage from './pages/TodayPage'
 
 export default function App() {
   const [user, setUser] = useState(null)
@@ -52,7 +55,7 @@ export default function App() {
 
   return (
     <BrowserRouter>
-      <ConfirmProvider>
+      <ToastProvider>
         {user ? (
           // key resets all cached data if a different user signs in
           <ClassesProvider key={user.id}>
@@ -61,23 +64,31 @@ export default function App() {
         ) : (
           <AuthPage onLoggedIn={loadUser} notice={notice} />
         )}
-      </ConfirmProvider>
+      </ToastProvider>
     </BrowserRouter>
   )
 }
 
-function Shell({ user, onSignOut }) {
+function Shell({ user, onSignOut: signOut }) {
+  const { flushDeletes } = useToast()
+  // Send any delete still waiting out its Undo window before the token is cleared
+  const onSignOut = () => {
+    flushDeletes()
+    signOut()
+  }
   return (
     <div className="flex min-h-screen bg-canvas text-fg">
       <Sidebar user={user} onSignOut={onSignOut} />
       <div className="flex min-w-0 flex-1 flex-col">
         <MobileBar onSignOut={onSignOut} />
+        <ReminderNotifier userId={user.id} />
         <main className="flex-1">
           <Routes>
+            <Route path="/today" element={<TodayPage />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/classes" element={<ClassesPage />} />
             <Route path="/classes/:classId" element={<ClassDetailPage />} />
-            <Route path="*" element={<Navigate to="/calendar" replace />} />
+            <Route path="*" element={<Navigate to="/today" replace />} />
           </Routes>
         </main>
       </div>
@@ -103,6 +114,9 @@ function Sidebar({ user, onSignOut }) {
       </div>
 
       <nav className="space-y-0.5 px-2 pt-2">
+        <NavLink to="/today" className={navItem}>
+          <HomeIcon /> Today
+        </NavLink>
         <NavLink to="/calendar" className={navItem}>
           <CalendarIcon /> Calendar
         </NavLink>
@@ -133,6 +147,10 @@ function Sidebar({ user, onSignOut }) {
         <div className="flex items-center justify-between px-1">
           <span className="text-xs text-fg-muted">Theme</span>
           <ThemeToggle />
+        </div>
+        <div className="flex items-center justify-between px-1">
+          <span className="text-xs text-fg-muted">Reminder sound</span>
+          <SoundToggle />
         </div>
         <div className="flex items-center gap-2.5 px-1">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-subtle text-xs font-semibold uppercase text-fg-muted">
@@ -165,10 +183,12 @@ function MobileBar({ onSignOut }) {
     <div className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-line bg-canvas px-4 md:hidden">
       <div className="flex items-center gap-1">
         <Logo className="mr-2 h-6 w-6" />
+        <NavLink to="/today" className={navItem}>Today</NavLink>
         <NavLink to="/calendar" className={navItem}>Calendar</NavLink>
         <NavLink to="/classes" className={navItem}>Classes</NavLink>
       </div>
       <div className="flex items-center gap-1">
+        <SoundToggle />
         <ThemeToggle />
         <button type="button" onClick={onSignOut} aria-label="Sign out" className={iconBtn}>
           <LogOutIcon />
