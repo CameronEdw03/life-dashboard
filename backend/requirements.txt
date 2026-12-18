@@ -4,3 +4,5 @@ sqlmodel==0.0.50
 uvicorn==0.55.0
 python-multipart==0.0.34
 psycopg[binary]==3.3.9
+pwdlib[argon2]==0.4.2
+pyjwt==2.15.1

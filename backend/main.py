@@ -7,10 +7,12 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import SQLModel, Session, col, select
 
+from auth import CurrentUser, create_access_token, hash_password, verify_password
 from database import engine, get_session
 from models.classes import Classes, ClassCreate, ClassPublic, ClassUpdate
 from models.syllabus import Syllabus, SyllabusPublic
@@ -21,6 +23,7 @@ from models.assignment import (
     AssignmentUpdate,
 )
 from models.reminder import Reminder, ReminderCreate, ReminderPublic
+from models.user import Token, User, UserCreate, UserPublic
 
 # Set UPLOAD_DIR to store syllabi somewhere else (e.g. a mounted volume in a container)
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", Path(__file__).parent / "uploads"))
@@ -36,7 +39,9 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(lifespan=lifespan)
+# Behind the Ingress the API is served under /api (the prefix is stripped before it gets here).
+# root_path tells FastAPI about the prefix so /docs loads /api/openapi.json correctly.
+app = FastAPI(lifespan=lifespan, root_path=os.getenv("ROOT_PATH", ""))
 
 # Any route that declares a SessionDep parameter gets a database session handed to it
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -62,25 +67,67 @@ def readyz(session: SessionDep):
     return {"status": "ready"}
 
 
-# ---------- helpers ----------
+# ---------- auth ----------
 
-def get_class_or_404(session: Session, class_id: int) -> Classes:
+#create an account
+@app.post("/auth/signup", status_code=201, response_model=UserPublic)
+def signup(new_user: UserCreate, session: SessionDep):
+    if session.exec(select(User).where(User.email == new_user.email)).first():
+        raise HTTPException(status_code=409, detail="An account with that email already exists")
+    user = User(email=new_user.email, hashed_password=hash_password(new_user.password))
+    try:
+        session.add(user)
+        session.commit()
+    except IntegrityError:
+        # two sign-ups for the same email at the same moment: the unique index catches the second
+        session.rollback()
+        raise HTTPException(status_code=409, detail="An account with that email already exists")
+    session.refresh(user)
+    return user
+
+
+#sign in - send the email as "username" (the OAuth2 form standard the /docs Authorize button uses)
+@app.post("/auth/login", response_model=Token)
+def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], session: SessionDep):
+    email = form.username.strip().lower()
+    user = session.exec(select(User).where(User.email == email)).first()
+    # same message either way, so a failed login doesn't reveal which emails have accounts
+    if not verify_password(form.password, user.hashed_password if user else None):
+        raise HTTPException(
+            status_code=401,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return Token(access_token=create_access_token(user.id))
+
+
+#who am I?
+@app.get("/auth/me", response_model=UserPublic)
+def me(user: CurrentUser):
+    return user
+
+
+# ---------- helpers ----------
+# Each lookup also checks ownership. Someone else's item is a 404, not a 403,
+# so users can't even find out which ids exist.
+
+def get_class_or_404(session: Session, class_id: int, user: User) -> Classes:
     db_class = session.get(Classes, class_id)
-    if not db_class:
+    if not db_class or db_class.user_id != user.id:
         raise HTTPException(status_code=404, detail="Class not found")
     return db_class
 
 
-def get_assignment_or_404(session: Session, assignment_id: int) -> Assignment:
+def get_assignment_or_404(session: Session, assignment_id: int, user: User) -> Assignment:
     db_assignment = session.get(Assignment, assignment_id)
-    if not db_assignment:
+    if not db_assignment or db_assignment.course.user_id != user.id:
         raise HTTPException(status_code=404, detail="Assignment not found")
     return db_assignment
 
 
-def get_syllabus_or_404(session: Session, syllabus_id: int) -> Syllabus:
+def get_syllabus_or_404(session: Session, syllabus_id: int, user: User) -> Syllabus:
     syllabus = session.get(Syllabus, syllabus_id)
-    if not syllabus:
+    if not syllabus or syllabus.course.user_id != user.id:
         raise HTTPException(status_code=404, detail="Syllabus not found")
     return syllabus
 
@@ -90,9 +137,9 @@ def as_utc(value: datetime) -> datetime:
         return value.replace(tzinfo=timezone.utc)
     return value
 
-def get_reminder_or_404(session: Session, reminder_id: int) -> Reminder:
+def get_reminder_or_404(session: Session, reminder_id: int, user: User) -> Reminder:
     reminder = session.get(Reminder, reminder_id)
-    if not reminder:
+    if not reminder or reminder.assignment.course.user_id != user.id:
         raise HTTPException(status_code=404, detail="Reminder not found")
     return reminder
 
@@ -120,14 +167,14 @@ def sync_reminders(session: Session, assignment: Assignment) -> None:
 
 #get all classes
 @app.get("/classes", response_model=list[ClassPublic])
-def get_classes(session: SessionDep):
-    return session.exec(select(Classes)).all()
+def get_classes(session: SessionDep, user: CurrentUser):
+    return session.exec(select(Classes).where(Classes.user_id == user.id)).all()
 
 
 #add a class
 @app.post("/classes", status_code=201, response_model=ClassPublic)
-def add_class(subject: ClassCreate, session: SessionDep):
-    db_class = Classes.model_validate(subject)
+def add_class(subject: ClassCreate, session: SessionDep, user: CurrentUser):
+    db_class = Classes.model_validate(subject, update={"user_id": user.id})
     session.add(db_class)
     session.commit()
     session.refresh(db_class)
@@ -136,14 +183,14 @@ def add_class(subject: ClassCreate, session: SessionDep):
 
 #get class by id
 @app.get("/classes/{class_id}", response_model=ClassPublic)
-def get_class(class_id: int, session: SessionDep):
-    return get_class_or_404(session, class_id)
+def get_class(class_id: int, session: SessionDep, user: CurrentUser):
+    return get_class_or_404(session, class_id, user)
 
 
 #edit a class - only the fields sent are changed
 @app.patch("/classes/{class_id}", response_model=ClassPublic)
-def update_class(class_id: int, subject: ClassUpdate, session: SessionDep):
-    db_class = get_class_or_404(session, class_id)
+def update_class(class_id: int, subject: ClassUpdate, session: SessionDep, user: CurrentUser):
+    db_class = get_class_or_404(session, class_id, user)
     db_class.sqlmodel_update(subject.model_dump(exclude_unset=True))
     session.add(db_class)
     session.commit()
@@ -153,8 +200,8 @@ def update_class(class_id: int, subject: ClassUpdate, session: SessionDep):
 
 #delete a class (its syllabi and assignments are deleted too)
 @app.delete("/classes/{class_id}", status_code=204)
-def delete_class(class_id: int, session: SessionDep):
-    db_class = get_class_or_404(session, class_id)
+def delete_class(class_id: int, session: SessionDep, user: CurrentUser):
+    db_class = get_class_or_404(session, class_id, user)
 
     # collect file paths before the rows are gone; delete files only after the commit succeeds
     file_paths = [UPLOAD_DIR / s.stored_filename for s in db_class.syllabi]
@@ -170,8 +217,8 @@ def delete_class(class_id: int, session: SessionDep):
 
 #upload a syllabus
 @app.post("/classes/{class_id}/syllabus", status_code=201, response_model=SyllabusPublic)
-def upload_syllabus(class_id: int, session: SessionDep, file: UploadFile = File(...)):
-    get_class_or_404(session, class_id)
+def upload_syllabus(class_id: int, session: SessionDep, user: CurrentUser, file: UploadFile = File(...)):
+    get_class_or_404(session, class_id, user)
 
     extension = Path(file.filename or "").suffix.lower()
     if extension not in ALLOWED_EXTENSIONS:
@@ -206,8 +253,8 @@ def upload_syllabus(class_id: int, session: SessionDep, file: UploadFile = File(
 
 #list a class's syllabi, newest first
 @app.get("/classes/{class_id}/syllabus", response_model=list[SyllabusPublic])
-def list_syllabi(class_id: int, session: SessionDep):
-    get_class_or_404(session, class_id)
+def list_syllabi(class_id: int, session: SessionDep, user: CurrentUser):
+    get_class_or_404(session, class_id, user)
     statement = (
         select(Syllabus)
         .where(Syllabus.class_id == class_id)
@@ -218,8 +265,8 @@ def list_syllabi(class_id: int, session: SessionDep):
 
 #download a syllabus file
 @app.get("/syllabus/{syllabus_id}/download")
-def download_syllabus(syllabus_id: int, session: SessionDep):
-    syllabus = get_syllabus_or_404(session, syllabus_id)
+def download_syllabus(syllabus_id: int, session: SessionDep, user: CurrentUser):
+    syllabus = get_syllabus_or_404(session, syllabus_id, user)
     file_path = UPLOAD_DIR / syllabus.stored_filename
     if not file_path.exists():
         # the row exists but the file is gone - a data problem worth knowing about
@@ -233,8 +280,8 @@ def download_syllabus(syllabus_id: int, session: SessionDep):
 
 #delete a syllabus (its assignments are kept, just unlinked)
 @app.delete("/syllabus/{syllabus_id}", status_code=204)
-def delete_syllabus(syllabus_id: int, session: SessionDep):
-    syllabus = get_syllabus_or_404(session, syllabus_id)
+def delete_syllabus(syllabus_id: int, session: SessionDep, user: CurrentUser):
+    syllabus = get_syllabus_or_404(session, syllabus_id, user)
     file_path = UPLOAD_DIR / syllabus.stored_filename
 
     linked = session.exec(select(Assignment).where(Assignment.syllabus_id == syllabus_id)).all()
@@ -251,8 +298,8 @@ def delete_syllabus(syllabus_id: int, session: SessionDep):
 
 #add an assignment to a class
 @app.post("/classes/{class_id}/assignments", status_code=201, response_model=AssignmentPublic)
-def add_assignment(class_id: int, assignment: AssignmentCreate, session: SessionDep):
-    get_class_or_404(session, class_id)
+def add_assignment(class_id: int, assignment: AssignmentCreate, session: SessionDep, user: CurrentUser):
+    get_class_or_404(session, class_id, user)
     db_assignment = Assignment.model_validate(assignment, update={"class_id": class_id})
     session.add(db_assignment)
     session.commit()
@@ -265,9 +312,10 @@ def add_assignment(class_id: int, assignment: AssignmentCreate, session: Session
 def list_assignments(
     class_id: int,
     session: SessionDep,
+    user: CurrentUser,
     completed: bool | None = None,  # ?completed=false shows only unfinished work
 ):
-    get_class_or_404(session, class_id)
+    get_class_or_404(session, class_id, user)
     statement = select(Assignment).where(Assignment.class_id == class_id)
     if completed is not None:
         statement = statement.where(Assignment.completed == completed)
@@ -282,11 +330,14 @@ def list_assignments(
 @app.get("/assignments/upcoming", response_model=list[AssignmentPublic])
 def upcoming_assignments(
     session: SessionDep,
+    user: CurrentUser,
     days: Annotated[int, Query(ge=1, le=365)] = 7,
 ):
     cutoff = datetime.now(timezone.utc) + timedelta(days=days)
     statement = (
         select(Assignment)
+        .join(Classes)
+        .where(Classes.user_id == user.id)
         .where(col(Assignment.completed).is_(False))
         .where(col(Assignment.confirmed).is_(True))
         .where(col(Assignment.due_date).is_not(None))
@@ -298,14 +349,14 @@ def upcoming_assignments(
 
 #get one assignment
 @app.get("/assignments/{assignment_id}", response_model=AssignmentPublic)
-def get_assignment(assignment_id: int, session: SessionDep):
-    return get_assignment_or_404(session, assignment_id)
+def get_assignment(assignment_id: int, session: SessionDep, user: CurrentUser):
+    return get_assignment_or_404(session, assignment_id, user)
 
 
 #edit an assignment - only the fields sent are changed
 @app.patch("/assignments/{assignment_id}", response_model=AssignmentPublic)
-def update_assignment(assignment_id: int, assignment: AssignmentUpdate, session: SessionDep):
-    db_assignment = get_assignment_or_404(session, assignment_id)
+def update_assignment(assignment_id: int, assignment: AssignmentUpdate, session: SessionDep, user: CurrentUser):
+    db_assignment = get_assignment_or_404(session, assignment_id, user)
     changes = assignment.model_dump(exclude_unset=True)
     db_assignment.sqlmodel_update(changes)
     # "in changes" (not .get) so sending due_date: null counts as a change
@@ -319,16 +370,16 @@ def update_assignment(assignment_id: int, assignment: AssignmentUpdate, session:
 
 #delete an assignment
 @app.delete("/assignments/{assignment_id}", status_code=204)
-def delete_assignment(assignment_id: int, session: SessionDep):
-    db_assignment = get_assignment_or_404(session, assignment_id)
+def delete_assignment(assignment_id: int, session: SessionDep, user: CurrentUser):
+    db_assignment = get_assignment_or_404(session, assignment_id, user)
     session.delete(db_assignment)
     session.commit()
 
 
 #mark an assignment complete (calling it twice keeps the original completed_at)
 @app.patch("/assignments/{assignment_id}/complete", response_model=AssignmentPublic)
-def complete_assignment(assignment_id: int, session: SessionDep):
-    db_assignment = get_assignment_or_404(session, assignment_id)
+def complete_assignment(assignment_id: int, session: SessionDep, user: CurrentUser):
+    db_assignment = get_assignment_or_404(session, assignment_id, user)
     if not db_assignment.completed:
         db_assignment.completed = True
         db_assignment.completed_at = datetime.now(timezone.utc)
@@ -340,8 +391,8 @@ def complete_assignment(assignment_id: int, session: SessionDep):
 
 #undo a mistaken "complete"
 @app.patch("/assignments/{assignment_id}/incomplete", response_model=AssignmentPublic)
-def incomplete_assignment(assignment_id: int, session: SessionDep):
-    db_assignment = get_assignment_or_404(session, assignment_id)
+def incomplete_assignment(assignment_id: int, session: SessionDep, user: CurrentUser):
+    db_assignment = get_assignment_or_404(session, assignment_id, user)
     if db_assignment.completed:
         db_assignment.completed = False
         db_assignment.completed_at = None
@@ -354,8 +405,8 @@ def incomplete_assignment(assignment_id: int, session: SessionDep):
 
 #add a reminder to an assignment 
 @app.post("/assignments/{assignment_id}/reminders", status_code=201, response_model=ReminderPublic)
-def add_reminder(assignment_id: int, reminder: ReminderCreate, session: SessionDep):
-    db_assignment = get_assignment_or_404(session, assignment_id)
+def add_reminder(assignment_id: int, reminder: ReminderCreate, session: SessionDep, user: CurrentUser):
+    db_assignment = get_assignment_or_404(session, assignment_id, user)
     if db_assignment.due_date is None: 
         raise HTTPException(status_code=400, detail="Assignment has no due date to remind about")
 
@@ -374,8 +425,8 @@ def add_reminder(assignment_id: int, reminder: ReminderCreate, session: SessionD
 
 #list an assignments reminders
 @app.get("/assignments/{assignment_id}/reminders", response_model=list[ReminderPublic])
-def list_reminder(assignment_id: int, session: SessionDep):
-    get_assignment_or_404(session, assignment_id)
+def list_reminder(assignment_id: int, session: SessionDep, user: CurrentUser):
+    get_assignment_or_404(session, assignment_id, user)
     statement = (
         select(Reminder)
         .where(Reminder.assignment_id == assignment_id)
@@ -385,7 +436,7 @@ def list_reminder(assignment_id: int, session: SessionDep):
     return session.exec(statement).all()
 
 @app.delete("/reminders/{reminder_id}", status_code=204)
-def delete_reminder(reminder_id: int, session: SessionDep):
-    reminder = get_reminder_or_404(session, reminder_id)
+def delete_reminder(reminder_id: int, session: SessionDep, user: CurrentUser):
+    reminder = get_reminder_or_404(session, reminder_id, user)
     session.delete(reminder)
     session.commit()

@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 from pydantic import field_validator
 from sqlmodel import SQLModel, Field, Relationship
@@ -6,12 +6,17 @@ from sqlmodel import SQLModel, Field, Relationship
 if TYPE_CHECKING:
     from models.syllabus import Syllabus
     from models.assignment import Assignment
+    from models.user import User
 
 
 class Classes(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
+    # Nullable only so classes created before sign-in existed can stay in the DB;
+    # every class created through the API gets an owner
+    user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
     subject: str
     professor: str
+    owner: Optional["User"] = Relationship(back_populates="classes")
     syllabi: list["Syllabus"] = Relationship(
         back_populates="course", cascade_delete=True
     )

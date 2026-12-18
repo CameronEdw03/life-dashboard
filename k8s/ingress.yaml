@@ -1,12 +1,41 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: study-companion
+  name: study-companion-api
   namespace: study-companion
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: "11m"
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts:
+        - study.local
+      secretName: study-local-tls
+  rules:
+    - host: study.local
+      http:
+        paths:
+          - path: /api(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: study-companion-api
+                port:
+                  number: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: study-companion-frontend
+  namespace: study-companion
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - study.local
+      secretName: study-local-tls
   rules:
     - host: study.local
       http:
@@ -15,6 +44,6 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: study-companion-api
+                name: study-companion-frontend
                 port:
-                  number: 8000
+                  number: 80

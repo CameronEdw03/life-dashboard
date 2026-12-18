@@ -22,8 +22,18 @@ def session():
         yield session
 
 
+PASSWORD = "correct-horse-battery"
+
+
+def sign_up_and_log_in(client, email, password=PASSWORD):
+    client.post("/auth/signup", json={"email": email, "password": password})
+    response = client.post("/auth/login", data={"username": email, "password": password})
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
 @pytest.fixture
-def client(session, tmp_path, monkeypatch):
+def anon_client(session, tmp_path, monkeypatch):
+    # A client with no login, for testing sign-up, sign-in and 401s
     # Swap the real session dependency for the test one
     main.app.dependency_overrides[get_session] = lambda: session
     # Save uploads to a temporary folder pytest cleans up for us
@@ -32,6 +42,18 @@ def client(session, tmp_path, monkeypatch):
     yield TestClient(main.app)
 
     main.app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def client(anon_client):
+    # Logged in as one user - what most tests use
+    return TestClient(main.app, headers=sign_up_and_log_in(anon_client, "student@example.com"))
+
+
+@pytest.fixture
+def other_client(anon_client):
+    # A second, separate user - for checking users can't see each other's data
+    return TestClient(main.app, headers=sign_up_and_log_in(anon_client, "other@example.com"))
 
 
 @pytest.fixture

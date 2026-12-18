@@ -29,18 +29,22 @@ spec:
         fsGroup: 1000       # make the uploads volume writable by that user
       containers:
         - name: api
-          image: study-companion-api:v3
+          image: study-companion-api:v5
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000
           envFrom:
             - secretRef:
                 name: postgres-credentials
+            - secretRef:
+                name: auth-secret
           env:
             - name: DATABASE_URL
               value: postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@study-companion-postgres:5432/$(POSTGRES_DB)
             - name: UPLOAD_DIR
               value: /data/uploads
+            - name: ROOT_PATH
+              value: /api
           volumeMounts:
             - name: uploads
               mountPath: /data/uploads
