@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import AwareDatetime
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import SQLModel, Session, col, select
@@ -23,6 +24,7 @@ from models.assignment import (
     AssignmentUpdate,
 )
 from models.reminder import Reminder, ReminderCreate, ReminderPublic
+from models.note import Note, NoteCreate, NotePublic, NoteUpdate
 from models.user import Token, User, UserCreate, UserPublic
 
 # Set UPLOAD_DIR to store syllabi somewhere else (e.g. a mounted volume in a container)
@@ -142,6 +144,13 @@ def get_reminder_or_404(session: Session, reminder_id: int, user: User) -> Remin
     if not reminder or reminder.assignment.course.user_id != user.id:
         raise HTTPException(status_code=404, detail="Reminder not found")
     return reminder
+
+
+def get_note_or_404(session: Session, note_id: int, user: User) -> Note:
+    note = session.get(Note, note_id)
+    if not note or note.assignment.course.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Note not found")
+    return note
 
 
 def sync_reminders(session: Session, assignment: Assignment) -> None:
@@ -325,6 +334,23 @@ def list_assignments(
     return session.exec(statement).all()
 
 
+#list every assignment across the user's classes, optionally only those due in [start, end) - used by the calendar
+@app.get("/assignments", response_model=list[AssignmentPublic])
+def list_all_assignments(
+    session: SessionDep,
+    user: CurrentUser,
+    start: AwareDatetime | None = None,
+    end: AwareDatetime | None = None,
+):
+    statement = select(Assignment).join(Classes).where(Classes.user_id == user.id)
+    if start is not None:
+        statement = statement.where(col(Assignment.due_date) >= start)
+    if end is not None:
+        statement = statement.where(col(Assignment.due_date) < end)
+    statement = statement.order_by(col(Assignment.due_date).is_(None), col(Assignment.due_date))
+    return session.exec(statement).all()
+
+
 # Must be defined ABOVE /assignments/{assignment_id}, or "upcoming" is read as an id
 #unfinished assignments due within the next N days, across all classes (overdue included)
 @app.get("/assignments/upcoming", response_model=list[AssignmentPublic])
@@ -439,4 +465,49 @@ def list_reminder(assignment_id: int, session: SessionDep, user: CurrentUser):
 def delete_reminder(reminder_id: int, session: SessionDep, user: CurrentUser):
     reminder = get_reminder_or_404(session, reminder_id, user)
     session.delete(reminder)
+    session.commit()
+
+
+# ---------- notes ----------
+
+#add a note to an assignment
+@app.post("/assignments/{assignment_id}/notes", status_code=201, response_model=NotePublic)
+def add_note(assignment_id: int, note: NoteCreate, session: SessionDep, user: CurrentUser):
+    get_assignment_or_404(session, assignment_id, user)
+    db_note = Note.model_validate(note, update={"assignment_id": assignment_id})
+    session.add(db_note)
+    session.commit()
+    session.refresh(db_note)
+    return db_note
+
+
+#list an assignment's notes, newest first
+@app.get("/assignments/{assignment_id}/notes", response_model=list[NotePublic])
+def list_notes(assignment_id: int, session: SessionDep, user: CurrentUser):
+    get_assignment_or_404(session, assignment_id, user)
+    statement = (
+        select(Note)
+        .where(Note.assignment_id == assignment_id)
+        .order_by(col(Note.created_at).desc(), col(Note.id).desc())
+    )
+    return session.exec(statement).all()
+
+
+#edit a note
+@app.patch("/notes/{note_id}", response_model=NotePublic)
+def update_note(note_id: int, note: NoteUpdate, session: SessionDep, user: CurrentUser):
+    db_note = get_note_or_404(session, note_id, user)
+    db_note.body = note.body
+    db_note.updated_at = datetime.now(timezone.utc)
+    session.add(db_note)
+    session.commit()
+    session.refresh(db_note)
+    return db_note
+
+
+#delete a note
+@app.delete("/notes/{note_id}", status_code=204)
+def delete_note(note_id: int, session: SessionDep, user: CurrentUser):
+    db_note = get_note_or_404(session, note_id, user)
+    session.delete(db_note)
     session.commit()

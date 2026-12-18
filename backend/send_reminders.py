@@ -9,6 +9,7 @@ from database import engine
 from models.classes import Classes  # noqa: F401
 from models.syllabus import Syllabus  # noqa: F401
 from models.user import User  # noqa: F401
+from models.note import Note  # noqa: F401
 from models.assignment import Assignment
 from models.reminder import Reminder 
 

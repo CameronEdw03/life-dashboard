@@ -6,9 +6,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Study Companion</title>
     <script>
-      // Apply the saved theme before the page paints, so dark mode doesn't flash white on load
+      // Apply the theme before the page paints, so dark mode doesn't flash white on load.
+      // "theme" is light, dark, or missing (follow the OS).
       const saved = localStorage.getItem('theme')
-      const dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches
+      const dark = saved === 'dark' || (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
       document.documentElement.classList.toggle('dark', dark)
     </script>
   </head>

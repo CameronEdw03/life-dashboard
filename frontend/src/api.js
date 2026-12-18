@@ -14,6 +14,12 @@ export const getToken = () => localStorage.getItem(TOKEN_KEY)
 export const setToken = (token) => localStorage.setItem(TOKEN_KEY, token)
 export const clearToken = () => localStorage.removeItem(TOKEN_KEY)
 
+// App registers a handler so any expired/invalid token sends the user back to sign in
+let onUnauthorized = () => {}
+export const setUnauthorizedHandler = (handler) => {
+  onUnauthorized = handler
+}
+
 // FastAPI returns errors as {"detail": "text"} or, for validation (422), {"detail": [{msg, loc}, ...]}
 function errorMessage(body, status) {
   const detail = body?.detail
@@ -27,11 +33,12 @@ function errorMessage(body, status) {
       })
       .join('. ')
   }
+  if (status === 413) return 'That file is too large.'
   if (status >= 500) return 'The server had a problem. Please try again.'
   return `Request failed (${status})`
 }
 
-async function request(path, { auth = true, headers = {}, ...options } = {}) {
+async function send(path, { auth = true, headers = {}, ...options } = {}) {
   const token = getToken()
   let response
   try {
@@ -46,20 +53,34 @@ async function request(path, { auth = true, headers = {}, ...options } = {}) {
     throw new ApiError(0, "Can't reach the server. Check that the API is running.")
   }
 
-  if (response.status === 204) return null
-  const body = await response.json().catch(() => null)
-  if (!response.ok) throw new ApiError(response.status, errorMessage(body, response.status))
-  return body
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    if (response.status === 401 && auth) onUnauthorized()
+    throw new ApiError(response.status, errorMessage(body, response.status))
+  }
+  return response
 }
 
-export function signUp(email, password) {
-  return request('/auth/signup', {
-    auth: false,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  })
+async function request(path, options) {
+  const response = await send(path, options)
+  if (response.status === 204) return null
+  return response.json()
 }
+
+const json = (method, body) => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+const query = (params) => {
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null)
+  return entries.length ? `?${new URLSearchParams(entries)}` : ''
+}
+
+// ---------- auth ----------
+
+export const signUp = (email, password) => request('/auth/signup', { auth: false, ...json('POST', { email, password }) })
 
 // The login route uses the OAuth2 password form: URL-encoded, with the email in "username"
 export async function logIn(email, password) {
@@ -73,4 +94,61 @@ export async function logIn(email, password) {
 }
 
 export const getMe = () => request('/auth/me')
-export const getClasses = () => request('/classes')
+
+// ---------- classes ----------
+
+export const listClasses = () => request('/classes')
+export const getClass = (id) => request(`/classes/${id}`)
+export const createClass = (data) => request('/classes', json('POST', data))
+export const updateClass = (id, data) => request(`/classes/${id}`, json('PATCH', data))
+export const deleteClass = (id) => request(`/classes/${id}`, { method: 'DELETE' })
+
+// ---------- syllabus ----------
+
+export const listSyllabi = (classId) => request(`/classes/${classId}/syllabus`)
+export const deleteSyllabus = (id) => request(`/syllabus/${id}`, { method: 'DELETE' })
+
+export function uploadSyllabus(classId, file) {
+  const form = new FormData()
+  form.append('file', file)
+  return request(`/classes/${classId}/syllabus`, { method: 'POST', body: form })
+}
+
+// The download needs the Authorization header, so a plain <a href> won't work: fetch it, then save the blob
+export async function downloadSyllabus(syllabus) {
+  const response = await send(`/syllabus/${syllabus.id}/download`)
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = syllabus.original_filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+// ---------- assignments ----------
+
+export const listAssignments = ({ start, end } = {}) => request(`/assignments${query({ start, end })}`)
+export const listClassAssignments = (classId) => request(`/classes/${classId}/assignments`)
+export const upcomingAssignments = (days = 14) => request(`/assignments/upcoming${query({ days })}`)
+export const getAssignment = (id) => request(`/assignments/${id}`)
+export const createAssignment = (classId, data) => request(`/classes/${classId}/assignments`, json('POST', data))
+export const updateAssignment = (id, data) => request(`/assignments/${id}`, json('PATCH', data))
+export const deleteAssignment = (id) => request(`/assignments/${id}`, { method: 'DELETE' })
+export const setAssignmentCompleted = (id, completed) =>
+  request(`/assignments/${id}/${completed ? 'complete' : 'incomplete'}`, { method: 'PATCH' })
+
+// ---------- reminders ----------
+
+export const listReminders = (assignmentId) => request(`/assignments/${assignmentId}/reminders`)
+export const addReminder = (assignmentId, minutesBefore) =>
+  request(`/assignments/${assignmentId}/reminders`, json('POST', { minutes_before: minutesBefore }))
+export const deleteReminder = (id) => request(`/reminders/${id}`, { method: 'DELETE' })
+
+// ---------- notes ----------
+
+export const listNotes = (assignmentId) => request(`/assignments/${assignmentId}/notes`)
+export const addNote = (assignmentId, body) => request(`/assignments/${assignmentId}/notes`, json('POST', { body }))
+export const updateNote = (id, body) => request(`/notes/${id}`, json('PATCH', { body }))
+export const deleteNote = (id) => request(`/notes/${id}`, { method: 'DELETE' })

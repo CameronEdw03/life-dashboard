@@ -1,22 +1,42 @@
 import { useCallback, useEffect, useState } from 'react'
-import { clearToken, getMe, getToken } from './api'
+import { BrowserRouter, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router'
+import { clearToken, getMe, getToken, setUnauthorizedHandler } from './api'
+import { ClassesProvider, useClasses } from './ClassesContext'
+import ClassFormModal from './components/ClassFormModal'
+import { ConfirmProvider } from './components/ConfirmProvider'
+import { BookIcon, CalendarIcon, LogOutIcon, Logo, PlusIcon } from './components/icons'
 import ThemeToggle from './components/ThemeToggle'
+import { classColor, iconBtn, iconBtnSm, iconBtnXs } from './lib/ui'
 import AuthPage from './pages/AuthPage'
-import HomePage from './pages/HomePage'
+import CalendarPage from './pages/CalendarPage'
+import ClassDetailPage from './pages/ClassDetailPage'
+import ClassesPage from './pages/ClassesPage'
 
 export default function App() {
   const [user, setUser] = useState(null)
   const [checking, setChecking] = useState(() => Boolean(getToken()))
   const [notice, setNotice] = useState('')
 
+  const signOut = useCallback(() => {
+    clearToken()
+    setUser(null)
+  }, [])
+
+  // Any 401 from the API (token expired or invalid) lands back on the sign-in screen
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      signOut()
+      setNotice('Your session expired. Please sign in again.')
+    })
+  }, [signOut])
+
   const loadUser = useCallback(async () => {
     try {
       setUser(await getMe())
       setNotice('')
     } catch (err) {
-      // Only a 401 means the token is bad; if the API is just down, keep the token for next time
-      if (err.status === 401) clearToken()
-      else setNotice(err.message)
+      // A 401 is handled above; anything else (API down) keeps the token for next time
+      if (err.status !== 401) setNotice(err.message)
       setUser(null)
     } finally {
       setChecking(false)
@@ -28,43 +48,132 @@ export default function App() {
     if (getToken()) loadUser()
   }, [loadUser])
 
-  const signOut = useCallback(() => {
-    clearToken()
-    setUser(null)
-  }, [])
-
-  const sessionExpired = useCallback(() => {
-    signOut()
-    setNotice('Your session expired. Please sign in again.')
-  }, [signOut])
+  if (checking) return <div className="min-h-screen bg-canvas" />
 
   return (
-    <div className="flex min-h-screen flex-col bg-gradient-to-b from-blue-50 to-white text-blue-950 transition-colors dark:from-blue-950 dark:to-slate-950 dark:text-white">
-      <header className="flex items-center justify-between px-6 py-4">
-        <span className="text-sm font-semibold tracking-tight text-blue-700 dark:text-blue-300">Study Companion</span>
-        <div className="flex items-center gap-3">
-          {user && (
-            <button
-              type="button"
-              onClick={signOut}
-              className="rounded-lg px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-100 dark:text-blue-200 dark:hover:bg-blue-900"
-            >
-              Sign out
-            </button>
-          )}
-          <ThemeToggle />
-        </div>
-      </header>
-
-      <main className="flex flex-1 items-center justify-center px-4 pb-16">
-        {checking ? (
-          <p className="text-sm text-blue-900/60 dark:text-blue-200/70">Loading…</p>
-        ) : user ? (
-          <HomePage user={user} onSessionExpired={sessionExpired} />
+    <BrowserRouter>
+      <ConfirmProvider>
+        {user ? (
+          // key resets all cached data if a different user signs in
+          <ClassesProvider key={user.id}>
+            <Shell user={user} onSignOut={signOut} />
+          </ClassesProvider>
         ) : (
           <AuthPage onLoggedIn={loadUser} notice={notice} />
         )}
-      </main>
+      </ConfirmProvider>
+    </BrowserRouter>
+  )
+}
+
+function Shell({ user, onSignOut }) {
+  return (
+    <div className="flex min-h-screen bg-canvas text-fg">
+      <Sidebar user={user} onSignOut={onSignOut} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <MobileBar onSignOut={onSignOut} />
+        <main className="flex-1">
+          <Routes>
+            <Route path="/calendar" element={<CalendarPage />} />
+            <Route path="/classes" element={<ClassesPage />} />
+            <Route path="/classes/:classId" element={<ClassDetailPage />} />
+            <Route path="*" element={<Navigate to="/calendar" replace />} />
+          </Routes>
+        </main>
+      </div>
+    </div>
+  )
+}
+
+const navItem = ({ isActive }) =>
+  `flex h-8 items-center gap-2.5 rounded-md px-2 text-sm transition-colors ${
+    isActive ? 'bg-subtle font-medium text-fg' : 'text-fg-muted hover:bg-subtle/60 hover:text-fg'
+  }`
+
+function Sidebar({ user, onSignOut }) {
+  const { classes, reload } = useClasses()
+  const [adding, setAdding] = useState(false)
+  const navigate = useNavigate()
+
+  return (
+    <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-line bg-sidebar md:flex">
+      <div className="flex h-14 items-center gap-2.5 px-4">
+        <Logo className="h-6 w-6" />
+        <span className="text-sm font-semibold tracking-tight">Study Companion</span>
+      </div>
+
+      <nav className="space-y-0.5 px-2 pt-2">
+        <NavLink to="/calendar" className={navItem}>
+          <CalendarIcon /> Calendar
+        </NavLink>
+        <NavLink to="/classes" end className={navItem}>
+          <BookIcon /> Classes
+        </NavLink>
+      </nav>
+
+      <div className="mt-6 flex min-h-0 flex-1 flex-col px-2">
+        <div className="flex items-center justify-between px-2 pb-1">
+          <span className="text-xs font-medium text-fg-subtle">Your classes</span>
+          <button type="button" onClick={() => setAdding(true)} aria-label="New class" title="New class" className={iconBtnXs}>
+            <PlusIcon className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <div className="-mx-2 flex-1 space-y-0.5 overflow-y-auto px-2">
+          {classes?.map((c) => (
+            <NavLink key={c.id} to={`/classes/${c.id}`} className={navItem}>
+              <span className={`ml-1 h-2 w-2 shrink-0 rounded-full ${classColor(c.id).dot}`} />
+              <span className="truncate">{c.subject}</span>
+            </NavLink>
+          ))}
+          {classes?.length === 0 && <p className="px-2 py-1 text-xs text-fg-subtle">No classes yet</p>}
+        </div>
+      </div>
+
+      <div className="space-y-3 border-t border-line p-3">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-xs text-fg-muted">Theme</span>
+          <ThemeToggle />
+        </div>
+        <div className="flex items-center gap-2.5 px-1">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-subtle text-xs font-semibold uppercase text-fg-muted">
+            {user.email[0]}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-[13px] text-fg" title={user.email}>{user.email}</span>
+          <button type="button" onClick={onSignOut} aria-label="Sign out" title="Sign out" className={iconBtnSm}>
+            <LogOutIcon />
+          </button>
+        </div>
+      </div>
+
+      {adding && (
+        <ClassFormModal
+          onClose={() => setAdding(false)}
+          onSaved={async (saved, uploadError) => {
+            setAdding(false)
+            await reload()
+            navigate(`/classes/${saved.id}`, { state: { flash: uploadError } })
+          }}
+        />
+      )}
+    </aside>
+  )
+}
+
+// Small screens: the sidebar collapses into a top bar
+function MobileBar({ onSignOut }) {
+  return (
+    <div className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-line bg-canvas px-4 md:hidden">
+      <div className="flex items-center gap-1">
+        <Logo className="mr-2 h-6 w-6" />
+        <NavLink to="/calendar" className={navItem}>Calendar</NavLink>
+        <NavLink to="/classes" className={navItem}>Classes</NavLink>
+      </div>
+      <div className="flex items-center gap-1">
+        <ThemeToggle />
+        <button type="button" onClick={onSignOut} aria-label="Sign out" className={iconBtn}>
+          <LogOutIcon />
+        </button>
+      </div>
     </div>
   )
 }

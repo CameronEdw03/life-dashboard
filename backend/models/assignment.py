@@ -8,6 +8,7 @@ from sqlmodel import SQLModel, Field, Relationship
 if TYPE_CHECKING:
     from models.classes import Classes
     from models.reminder import Reminder
+    from models.note import Note
 
 
 class AssignmentCategory(str, Enum):
@@ -34,6 +35,9 @@ class Assignment(SQLModel, table=True):
         default_factory=lambda: datetime.now(timezone.utc)
     )
     reminders: list["Reminder"] = Relationship(
+        back_populates="assignment", cascade_delete=True
+    )
+    notes: list["Note"] = Relationship(
         back_populates="assignment", cascade_delete=True
     )
 
