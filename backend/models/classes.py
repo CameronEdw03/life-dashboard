@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from models.syllabus import Syllabus
     from models.assignment import Assignment
     from models.user import User
+    from models.project import Project
 
 
 class Classes(SQLModel, table=True):
@@ -21,6 +22,9 @@ class Classes(SQLModel, table=True):
         back_populates="course", cascade_delete=True
     )
     assignments: list["Assignment"] = Relationship(
+        back_populates="course", cascade_delete=True
+    )
+    projects: list["Project"] = Relationship(
         back_populates="course", cascade_delete=True
     )
 

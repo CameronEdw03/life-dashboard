@@ -20,7 +20,7 @@ spec:
             runAsUser: 1000
           containers:
             - name: sender
-              image: study-companion-api:v7
+              image: study-companion-api:v9
               imagePullPolicy: IfNotPresent
               command: ["python", "send_reminders.py"]
               envFrom:

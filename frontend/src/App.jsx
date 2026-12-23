@@ -4,7 +4,7 @@ import { clearToken, getMe, getToken, setUnauthorizedHandler } from './api'
 import { ClassesProvider, useClasses } from './ClassesContext'
 import ClassFormModal from './components/ClassFormModal'
 import { ToastProvider, useToast } from './components/ToastProvider'
-import { BookIcon, CalendarIcon, HomeIcon, LogOutIcon, Logo, PlusIcon } from './components/icons'
+import { BookIcon, CalendarIcon, FolderIcon, HomeIcon, LogOutIcon, Logo, PlusIcon } from './components/icons'
 import ReminderNotifier from './components/ReminderNotifier'
 import SoundToggle from './components/SoundToggle'
 import ThemeToggle from './components/ThemeToggle'
@@ -13,6 +13,8 @@ import AuthPage from './pages/AuthPage'
 import CalendarPage from './pages/CalendarPage'
 import ClassDetailPage from './pages/ClassDetailPage'
 import ClassesPage from './pages/ClassesPage'
+import ProjectPage from './pages/ProjectPage'
+import ProjectsPage from './pages/ProjectsPage'
 import TodayPage from './pages/TodayPage'
 
 export default function App() {
@@ -88,6 +90,8 @@ function Shell({ user, onSignOut: signOut }) {
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/classes" element={<ClassesPage />} />
             <Route path="/classes/:classId" element={<ClassDetailPage />} />
+            <Route path="/projects" element={<ProjectsPage />} />
+            <Route path="/classes/:classId/projects/:projectId" element={<ProjectPage />} />
             <Route path="*" element={<Navigate to="/today" replace />} />
           </Routes>
         </main>
@@ -98,6 +102,11 @@ function Shell({ user, onSignOut: signOut }) {
 
 const navItem = ({ isActive }) =>
   `flex h-8 items-center gap-2.5 rounded-md px-2 text-sm transition-colors ${
+    isActive ? 'bg-subtle font-medium text-fg' : 'text-fg-muted hover:bg-subtle/60 hover:text-fg'
+  }`
+
+const mobileNavItem = ({ isActive }) =>
+  `flex h-8 shrink-0 items-center rounded-md px-2.5 text-[13px] transition-colors ${
     isActive ? 'bg-subtle font-medium text-fg' : 'text-fg-muted hover:bg-subtle/60 hover:text-fg'
   }`
 
@@ -122,6 +131,9 @@ function Sidebar({ user, onSignOut }) {
         </NavLink>
         <NavLink to="/classes" end className={navItem}>
           <BookIcon /> Classes
+        </NavLink>
+        <NavLink to="/projects" className={navItem}>
+          <FolderIcon /> Projects
         </NavLink>
       </nav>
 
@@ -180,20 +192,26 @@ function Sidebar({ user, onSignOut }) {
 // Small screens: the sidebar collapses into a top bar
 function MobileBar({ onSignOut }) {
   return (
-    <div className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-line bg-canvas px-4 md:hidden">
-      <div className="flex items-center gap-1">
-        <Logo className="mr-2 h-6 w-6" />
-        <NavLink to="/today" className={navItem}>Today</NavLink>
-        <NavLink to="/calendar" className={navItem}>Calendar</NavLink>
-        <NavLink to="/classes" className={navItem}>Classes</NavLink>
+    <div className="sticky top-0 z-30 border-b border-line bg-canvas md:hidden">
+      <div className="flex h-12 items-center justify-between gap-2 px-3">
+        <div className="flex items-center gap-2">
+          <Logo className="h-6 w-6" />
+          <span className="text-sm font-semibold tracking-tight">Study Companion</span>
+        </div>
+        <div className="flex items-center gap-0.5">
+          <SoundToggle />
+          <ThemeToggle />
+          <button type="button" onClick={onSignOut} aria-label="Sign out" className={iconBtn}>
+            <LogOutIcon />
+          </button>
+        </div>
       </div>
-      <div className="flex items-center gap-1">
-        <SoundToggle />
-        <ThemeToggle />
-        <button type="button" onClick={onSignOut} aria-label="Sign out" className={iconBtn}>
-          <LogOutIcon />
-        </button>
-      </div>
+      <nav className="flex gap-0.5 overflow-x-auto px-2 pb-2 [scrollbar-width:none]">
+        <NavLink to="/today" className={mobileNavItem}>Today</NavLink>
+        <NavLink to="/calendar" className={mobileNavItem}>Calendar</NavLink>
+        <NavLink to="/classes" className={mobileNavItem}>Classes</NavLink>
+        <NavLink to="/projects" className={mobileNavItem}>Projects</NavLink>
+      </nav>
     </div>
   )
 }

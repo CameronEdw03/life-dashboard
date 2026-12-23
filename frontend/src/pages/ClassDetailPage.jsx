@@ -5,6 +5,7 @@ import {
   deleteSyllabus,
   downloadSyllabus,
   listClassAssignments,
+  listClassProjects,
   listSyllabi,
   setAssignmentCompleted,
   uploadSyllabus,
@@ -14,12 +15,13 @@ import AssignmentFormModal from '../components/AssignmentFormModal'
 import AssignmentPanel from '../components/AssignmentPanel'
 import { CompleteToggle, EmptyState, PageHeader } from '../components/common'
 import ClassFormModal from '../components/ClassFormModal'
-import { ChevronRightIcon, DownloadIcon, FileIcon, ListIcon, PencilIcon, PlusIcon, TrashIcon } from '../components/icons'
+import ProjectFormModal from '../components/ProjectFormModal'
+import { ChevronRightIcon, DownloadIcon, FileIcon, FolderIcon, ListIcon, PencilIcon, PlusIcon, TrashIcon } from '../components/icons'
 import PasteAssignmentsModal from '../components/PasteAssignmentsModal'
 import SyllabusPicker, { checkSyllabusFile, formatBytes } from '../components/SyllabusPicker'
 import { useToast } from '../components/ToastProvider'
 import { formatDateTime, formatRelative, formatShortDate, parseDate } from '../lib/dates'
-import { badge, btnDanger, btnPrimary, btnSecondary, categoryLabel, classColor, errorBox, iconBtn } from '../lib/ui'
+import { badge, btnDanger, btnPrimary, btnSecondary, categoryLabel, classColor, errorBox, iconBtn, iconBtnSm } from '../lib/ui'
 
 const FILTERS = { open: 'Open', done: 'Completed', all: 'All' }
 
@@ -33,6 +35,8 @@ export default function ClassDetailPage() {
 
   const [assignments, setAssignments] = useState(null)
   const [syllabi, setSyllabi] = useState([])
+  const [projects, setProjects] = useState(null)
+  const [creatingProject, setCreatingProject] = useState(false)
   const [filter, setFilter] = useState('open')
   const [error, setError] = useState(location.state?.flash ?? '')
   const [editing, setEditing] = useState(false)
@@ -47,11 +51,13 @@ export default function ClassDetailPage() {
     [classId],
   )
   const loadSyllabi = useCallback(() => listSyllabi(classId).then(setSyllabi).catch((err) => setError(err.message)), [classId])
+  const loadProjects = useCallback(() => listClassProjects(classId).then(setProjects).catch((err) => setError(err.message)), [classId])
 
   useEffect(() => {
     loadAssignments()
     loadSyllabi()
-  }, [loadAssignments, loadSyllabi])
+    loadProjects()
+  }, [loadAssignments, loadSyllabi, loadProjects])
 
   if (classes && !course) {
     return (
@@ -117,6 +123,7 @@ export default function ClassDetailPage() {
 
   const all = (assignments ?? []).filter((a) => !isHidden(`assignment:${a.id}`))
   const files = syllabi.filter((s) => !isHidden(`syllabus:${s.id}`))
+  const projectList = (projects ?? []).filter((p) => !isHidden(`project:${p.id}`))
   const counts = { open: all.filter((a) => !a.completed).length, done: all.filter((a) => a.completed).length, all: all.length }
   const shown = all.filter((a) => (filter === 'all' ? true : filter === 'done' ? a.completed : !a.completed))
   const now = new Date()
@@ -222,38 +229,92 @@ export default function ClassDetailPage() {
             </div>
           </section>
 
-          <section>
-            <h2 className="mb-3 flex h-8 items-center text-sm font-semibold text-fg">Syllabus</h2>
-            <div className="space-y-3">
-              {files.length > 0 && (
+          <div className="space-y-8">
+            <section>
+              <div className="mb-3 flex h-8 items-center justify-between">
+                <h2 className="text-sm font-semibold text-fg">Projects</h2>
+                <button type="button" onClick={() => setCreatingProject(true)} aria-label="New project" title="New project" className={iconBtnSm}>
+                  <PlusIcon />
+                </button>
+              </div>
+              {projects === null ? (
+                <div className="h-16" />
+              ) : projectList.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setCreatingProject(true)}
+                  className="flex w-full items-center gap-3 rounded-lg border border-dashed border-line-strong px-3 py-3 text-left transition-colors hover:border-fg-muted hover:bg-subtle/50"
+                >
+                  <FolderIcon className="h-5 w-5 shrink-0 text-fg-muted" />
+                  <span>
+                    <span className="block text-sm text-fg">Start a project</span>
+                    <span className="block text-xs text-fg-muted">Task board and notes for group work or big assignments</span>
+                  </span>
+                </button>
+              ) : (
                 <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
-                  {files.map((s) => (
-                    <li key={s.id} className="flex items-center gap-3 py-2.5 pl-3 pr-1.5">
-                      <FileIcon className="h-5 w-5 shrink-0 text-fg-muted" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm text-fg" title={s.original_filename}>{s.original_filename}</p>
-                        <p className="text-xs tabular-nums text-fg-muted">
-                          {formatBytes(s.size_bytes)} · {formatShortDate(parseDate(s.uploaded_at))}
-                        </p>
-                      </div>
-                      <button type="button" onClick={() => download(s)} aria-label={`Download ${s.original_filename}`} title="Download" className={iconBtn}>
-                        <DownloadIcon />
-                      </button>
-                      <button type="button" onClick={() => removeSyllabus(s)} aria-label={`Delete ${s.original_filename}`} title="Delete" className={`${iconBtn} hover:text-danger`}>
-                        <TrashIcon />
-                      </button>
-                    </li>
-                  ))}
+                  {projectList.map((p) => {
+                    const total = p.todo_count + p.in_progress_count + p.done_count
+                    const projectDue = parseDate(p.due_date)
+                    return (
+                      <li key={p.id}>
+                        <Link to={`/classes/${classId}/projects/${p.id}`} className="block px-3 py-2.5 transition-colors hover:bg-subtle/50">
+                          <span className="flex items-center gap-2">
+                            <FolderIcon className="h-4 w-4 shrink-0 text-fg-muted" />
+                            <span className="min-w-0 flex-1 truncate text-sm text-fg">{p.name}</span>
+                            {projectDue && (
+                              <span className={`shrink-0 text-xs tabular-nums ${projectDue < now ? 'font-medium text-danger' : 'text-fg-muted'}`} title={formatDateTime(projectDue)}>
+                                {formatShortDate(projectDue)}
+                              </span>
+                            )}
+                          </span>
+                          <span className="mt-2 flex items-center gap-2 pl-6">
+                            <span className="h-1 flex-1 overflow-hidden rounded-full bg-subtle" aria-hidden="true">
+                              <span className="block h-full rounded-full bg-accent" style={{ width: `${total ? (p.done_count / total) * 100 : 0}%` }} />
+                            </span>
+                            <span className="text-xs tabular-nums text-fg-muted">{total ? `${p.done_count}/${total}` : 'No tasks'}</span>
+                          </span>
+                        </Link>
+                      </li>
+                    )
+                  })}
                 </ul>
               )}
-              <SyllabusPicker file={file} onChange={setFile} disabled={uploading} />
-              {file && (
-                <button type="button" onClick={upload} disabled={uploading} className={`${btnPrimary} w-full`}>
-                  {uploading ? 'Uploading…' : 'Upload'}
-                </button>
-              )}
-            </div>
-          </section>
+            </section>
+
+            <section>
+              <h2 className="mb-3 flex h-8 items-center text-sm font-semibold text-fg">Syllabus</h2>
+              <div className="space-y-3">
+                {files.length > 0 && (
+                  <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
+                    {files.map((s) => (
+                      <li key={s.id} className="flex items-center gap-3 py-2.5 pl-3 pr-1.5">
+                        <FileIcon className="h-5 w-5 shrink-0 text-fg-muted" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm text-fg" title={s.original_filename}>{s.original_filename}</p>
+                          <p className="text-xs tabular-nums text-fg-muted">
+                            {formatBytes(s.size_bytes)} · {formatShortDate(parseDate(s.uploaded_at))}
+                          </p>
+                        </div>
+                        <button type="button" onClick={() => download(s)} aria-label={`Download ${s.original_filename}`} title="Download" className={iconBtn}>
+                          <DownloadIcon />
+                        </button>
+                        <button type="button" onClick={() => removeSyllabus(s)} aria-label={`Delete ${s.original_filename}`} title="Delete" className={`${iconBtn} hover:text-danger`}>
+                          <TrashIcon />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <SyllabusPicker file={file} onChange={setFile} disabled={uploading} />
+                {file && (
+                  <button type="button" onClick={upload} disabled={uploading} className={`${btnPrimary} w-full`}>
+                    {uploading ? 'Uploading…' : 'Upload'}
+                  </button>
+                )}
+              </div>
+            </section>
+          </div>
         </div>
       </div>
 
@@ -287,6 +348,16 @@ export default function ClassDetailPage() {
             setFilter('open')
             toast({ message: `Added ${count} ${count === 1 ? 'assignment' : 'assignments'}` })
             loadAssignments()
+          }}
+        />
+      )}
+      {creatingProject && (
+        <ProjectFormModal
+          classId={classId}
+          onClose={() => setCreatingProject(false)}
+          onSaved={(project) => {
+            setCreatingProject(false)
+            navigate(`/classes/${classId}/projects/${project.id}`)
           }}
         />
       )}

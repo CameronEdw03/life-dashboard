@@ -154,3 +154,30 @@ export const listNotes = (assignmentId) => request(`/assignments/${assignmentId}
 export const addNote = (assignmentId, body) => request(`/assignments/${assignmentId}/notes`, json('POST', { body }))
 export const updateNote = (id, body) => request(`/notes/${id}`, json('PATCH', { body }))
 export const deleteNote = (id) => request(`/notes/${id}`, { method: 'DELETE', keepalive: true })
+
+// ---------- projects ----------
+
+export const listProjects = () => request('/projects')
+export const listClassProjects = (classId) => request(`/classes/${classId}/projects`)
+export const getProject = (id) => request(`/projects/${id}`)
+export const createProject = (classId, data) => request(`/classes/${classId}/projects`, json('POST', data))
+export const updateProject = (id, data) => request(`/projects/${id}`, json('PATCH', data))
+export const moveProject = (id, status, index) => request(`/projects/${id}/move`, json('POST', { status, index }))
+export const deleteProject = (id) => request(`/projects/${id}`, { method: 'DELETE', keepalive: true })
+
+// ---------- project tasks (kanban) ----------
+
+export const listTasks = (projectId) => request(`/projects/${projectId}/tasks`)
+export const createTask = (projectId, data) => request(`/projects/${projectId}/tasks`, json('POST', data))
+export const updateTask = (id, data) => request(`/tasks/${id}`, json('PATCH', data))
+// Returns the whole board after the move, already renumbered by the server
+export const moveTask = (id, status, index) => request(`/tasks/${id}/move`, json('POST', { status, index }))
+export const deleteTask = (id) => request(`/tasks/${id}`, { method: 'DELETE', keepalive: true })
+export const dueTasks = (days = 7) => request(`/tasks/due${query({ days })}`)
+
+// ---------- project notes ----------
+
+export const listProjectNotes = (projectId) => request(`/projects/${projectId}/notes`)
+export const createProjectNote = (projectId, data = {}) => request(`/projects/${projectId}/notes`, json('POST', data))
+export const updateProjectNote = (id, data) => request(`/project-notes/${id}`, json('PATCH', data))
+export const deleteProjectNote = (id) => request(`/project-notes/${id}`, { method: 'DELETE', keepalive: true })
