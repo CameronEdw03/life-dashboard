@@ -29,7 +29,7 @@ spec:
         fsGroup: 1000       # make the uploads volume writable by that user
       containers:
         - name: api
-          image: study-companion-api:v7
+          image: study-companion-api:v9
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000

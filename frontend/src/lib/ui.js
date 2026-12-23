@@ -66,3 +66,10 @@ export const classColor = (classId) => CLASS_COLORS[(classId ?? 0) % CLASS_COLOR
 
 export const CATEGORIES = ['homework', 'quiz', 'exam', 'project', 'reading', 'other']
 export const categoryLabel = (c) => c.charAt(0).toUpperCase() + c.slice(1)
+
+// Kanban columns, in board order. `status` matches the API's TaskStatus values.
+export const TASK_COLUMNS = [
+  { status: 'todo', label: 'To do' },
+  { status: 'in_progress', label: 'In progress' },
+  { status: 'done', label: 'Done' },
+]

@@ -31,6 +31,8 @@ export const VolumeIcon = make(<><path d="M11 5 6 9H3v6h3l5 4z" /><path d="M15.5
 export const VolumeOffIcon = make(<><path d="M11 5 6 9H3v6h3l5 4z" /><path d="m16 9 6 6M22 9l-6 6" /></>)
 export const NoteIcon = make(<path d="M5 4h14v11l-5 5H5zM14 20v-5h5M9 9h6M9 13h3" />)
 export const PencilIcon = make(<path d="M4 20h4L19 9l-4-4L4 16v4ZM14 6l4 4" />)
+export const FolderIcon = make(<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />)
+export const BoardIcon = make(<><rect x="3.5" y="4" width="17" height="16" rx="2" /><path d="M9.5 4v16M14.5 4v16" /></>)
 export const MoreIcon = make(<><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>)
 
 // The app mark: an open book in a rounded square

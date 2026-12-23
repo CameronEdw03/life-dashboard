@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { listAssignments, setAssignmentCompleted } from '../api'
+import { dueTasks, listAssignments, setAssignmentCompleted } from '../api'
 import { useClasses } from '../ClassesContext'
 import AssignmentFormModal from '../components/AssignmentFormModal'
 import AssignmentPanel from '../components/AssignmentPanel'
 import { CompleteToggle, EmptyState, PageHeader } from '../components/common'
-import { CheckIcon, ListIcon, PlusIcon } from '../components/icons'
+import { CheckIcon, FolderIcon, ListIcon, PlusIcon } from '../components/icons'
 import PasteAssignmentsModal from '../components/PasteAssignmentsModal'
 import { useToast } from '../components/ToastProvider'
 import { addDays, formatDateTime, formatShortDate, formatTime, isSameDay, parseDate, startOfDay } from '../lib/dates'
@@ -48,6 +48,7 @@ export default function TodayPage() {
   const { toast, isHidden } = useToast()
   const [now] = useState(() => new Date())
   const [assignments, setAssignments] = useState(null)
+  const [projectTasks, setProjectTasks] = useState([])
   const [error, setError] = useState('')
   const [openId, setOpenId] = useState(null)
   const [adding, setAdding] = useState(false)
@@ -66,6 +67,8 @@ export default function TodayPage() {
   )
   useEffect(() => {
     load()
+    // Project cards due this week; separate so a failure here doesn't hide the assignments
+    dueTasks(7).then(setProjectTasks).catch(() => {})
   }, [load])
 
   const visible = useMemo(() => (assignments ?? []).filter((a) => !isHidden(`assignment:${a.id}`)), [assignments, isHidden])
@@ -216,29 +219,58 @@ export default function TodayPage() {
                   ))}
               </div>
 
-              {progress.length > 0 && (
-                <aside>
-                  <h2 className="mb-2 text-sm font-semibold text-fg">Progress</h2>
-                  <ul className="space-y-1 rounded-lg border border-line bg-surface p-2">
-                    {progress.map(({ course, done, total }) => (
-                      <li key={course.id}>
-                        <Link to={`/classes/${course.id}`} className="block rounded-md px-2 py-2 transition-colors hover:bg-subtle">
-                          <div className="flex items-center justify-between gap-2 text-sm">
-                            <span className="flex min-w-0 items-center gap-2">
-                              <span className={`h-2 w-2 shrink-0 rounded-full ${classColor(course.id).dot}`} />
-                              <span className="truncate text-fg">{course.subject}</span>
-                            </span>
-                            <span className="shrink-0 text-xs tabular-nums text-fg-muted">
-                              {total ? `${done}/${total}` : 'No work yet'}
-                            </span>
-                          </div>
-                          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-subtle" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label={`${course.subject} progress`}>
-                            <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
-                          </div>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
+              {(progress.length > 0 || projectTasks.length > 0) && (
+                <aside className="space-y-6">
+                  {projectTasks.length > 0 && (
+                    <section>
+                      <h2 className="mb-2 text-sm font-semibold text-fg">Project tasks</h2>
+                      <ul className="divide-y divide-line rounded-lg border border-line bg-surface">
+                        {projectTasks.map((t) => {
+                          const taskDue = parseDate(t.due_date)
+                          const late = taskDue < now
+                          return (
+                            <li key={t.id}>
+                              <Link to={`/classes/${t.class_id}/projects/${t.project_id}`} className="block px-3 py-2.5 transition-colors hover:bg-subtle/50">
+                                <span className="block truncate text-sm text-fg">{t.title}</span>
+                                <span className="mt-0.5 flex items-center gap-1.5 text-xs text-fg-muted">
+                                  <FolderIcon className="h-3 w-3 shrink-0" />
+                                  <span className="min-w-0 flex-1 truncate">{t.project_name}</span>
+                                  <span className={`shrink-0 tabular-nums ${late ? 'font-medium text-danger' : ''}`} title={formatDateTime(taskDue)}>
+                                    {late ? 'Overdue' : isSameDay(taskDue, now) ? formatTime(taskDue) : formatShortDate(taskDue)}
+                                  </span>
+                                </span>
+                              </Link>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </section>
+                  )}
+                  {progress.length > 0 && (
+                    <section>
+                      <h2 className="mb-2 text-sm font-semibold text-fg">Progress</h2>
+                      <ul className="space-y-1 rounded-lg border border-line bg-surface p-2">
+                        {progress.map(({ course, done, total }) => (
+                          <li key={course.id}>
+                            <Link to={`/classes/${course.id}`} className="block rounded-md px-2 py-2 transition-colors hover:bg-subtle">
+                              <div className="flex items-center justify-between gap-2 text-sm">
+                                <span className="flex min-w-0 items-center gap-2">
+                                  <span className={`h-2 w-2 shrink-0 rounded-full ${classColor(course.id).dot}`} />
+                                  <span className="truncate text-fg">{course.subject}</span>
+                                </span>
+                                <span className="shrink-0 text-xs tabular-nums text-fg-muted">
+                                  {total ? `${done}/${total}` : 'No work yet'}
+                                </span>
+                              </div>
+                              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-subtle" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-label={`${course.subject} progress`}>
+                                <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+                              </div>
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )}
                 </aside>
               )}
             </div>

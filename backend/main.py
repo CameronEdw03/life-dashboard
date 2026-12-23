@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import AwareDatetime
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import SQLModel, Session, col, select
 
@@ -25,6 +25,23 @@ from models.assignment import (
 )
 from models.reminder import Reminder, ReminderCreate, ReminderNotification, ReminderPublic
 from models.note import Note, NoteCreate, NotePublic, NoteUpdate
+from models.project import (
+    Project,
+    ProjectCreate,
+    ProjectNote,
+    ProjectNoteCreate,
+    ProjectNotePublic,
+    ProjectNoteUpdate,
+    ProjectPublic,
+    ProjectTask,
+    ProjectUpdate,
+    TaskCreate,
+    TaskDue,
+    TaskMove,
+    TaskPublic,
+    TaskStatus,
+    TaskUpdate,
+)
 from models.user import Token, User, UserCreate, UserPublic
 
 # Set UPLOAD_DIR to store syllabi somewhere else (e.g. a mounted volume in a container)
@@ -545,4 +562,310 @@ def update_note(note_id: int, note: NoteUpdate, session: SessionDep, user: Curre
 def delete_note(note_id: int, session: SessionDep, user: CurrentUser):
     db_note = get_note_or_404(session, note_id, user)
     session.delete(db_note)
+    session.commit()
+
+
+# ---------- projects ----------
+# A project belongs to a class and has a kanban board (tasks in To do / In progress / Done)
+# and its own notes.
+
+def get_project_or_404(session: Session, project_id: int, user: User) -> Project:
+    project = session.get(Project, project_id)
+    if not project or project.course.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project
+
+
+def get_task_or_404(session: Session, task_id: int, user: User) -> ProjectTask:
+    task = session.get(ProjectTask, task_id)
+    if not task or task.project.course.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
+
+
+def get_project_note_or_404(session: Session, note_id: int, user: User) -> ProjectNote:
+    note = session.get(ProjectNote, note_id)
+    if not note or note.project.course.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Note not found")
+    return note
+
+
+def with_task_counts(session: Session, projects: list[Project]) -> list[ProjectPublic]:
+    # One grouped query for all the projects, instead of loading every task of every project
+    counts: dict[int, dict[str, int]] = {p.id: {} for p in projects}
+    if projects:
+        rows = session.exec(
+            select(ProjectTask.project_id, ProjectTask.status, func.count())
+            .where(col(ProjectTask.project_id).in_(list(counts)))
+            .group_by(ProjectTask.project_id, ProjectTask.status)
+        ).all()
+        for project_id, status, count in rows:
+            counts[project_id][TaskStatus(status).value] = count
+    return [
+        ProjectPublic.model_validate(
+            p,
+            update={
+                "todo_count": counts[p.id].get("todo", 0),
+                "in_progress_count": counts[p.id].get("in_progress", 0),
+                "done_count": counts[p.id].get("done", 0),
+            },
+        )
+        for p in projects
+    ]
+
+
+def column_tasks(session: Session, project_id: int, status: TaskStatus, exclude_id: int | None = None) -> list[ProjectTask]:
+    statement = (
+        select(ProjectTask)
+        .where(ProjectTask.project_id == project_id)
+        .where(ProjectTask.status == status)
+        .order_by(col(ProjectTask.position), col(ProjectTask.id))
+    )
+    if exclude_id is not None:
+        statement = statement.where(ProjectTask.id != exclude_id)
+    return list(session.exec(statement).all())
+
+
+def project_tasks(session: Session, project_id: int) -> list[ProjectTask]:
+    statement = (
+        select(ProjectTask)
+        .where(ProjectTask.project_id == project_id)
+        .order_by(col(ProjectTask.position), col(ProjectTask.id))
+    )
+    return list(session.exec(statement).all())
+
+
+project_order = (col(Project.due_date).is_(None), col(Project.due_date), col(Project.created_at))
+
+
+def user_projects(session: Session, user: User, status: TaskStatus | None = None, exclude_id: int | None = None) -> list[Project]:
+    statement = (
+        select(Project)
+        .join(Classes)
+        .where(Classes.user_id == user.id)
+        .order_by(col(Project.position), col(Project.id))
+    )
+    if status is not None:
+        statement = statement.where(Project.status == status)
+    if exclude_id is not None:
+        statement = statement.where(Project.id != exclude_id)
+    return list(session.exec(statement).all())
+
+
+def renumber(rows) -> None:
+    for position, row in enumerate(rows):
+        row.position = position
+
+
+#list a class's projects (soonest due first, undated last)
+@app.get("/classes/{class_id}/projects", response_model=list[ProjectPublic])
+def list_class_projects(class_id: int, session: SessionDep, user: CurrentUser):
+    get_class_or_404(session, class_id, user)
+    projects = session.exec(select(Project).where(Project.class_id == class_id).order_by(*project_order)).all()
+    return with_task_counts(session, list(projects))
+
+
+#create a project in a class
+@app.post("/classes/{class_id}/projects", status_code=201, response_model=ProjectPublic)
+def create_project(class_id: int, project: ProjectCreate, session: SessionDep, user: CurrentUser):
+    get_class_or_404(session, class_id, user)
+    position = len(user_projects(session, user, project.status))
+    db_project = Project.model_validate(project, update={"class_id": class_id, "position": position})
+    session.add(db_project)
+    session.commit()
+    session.refresh(db_project)
+    return with_task_counts(session, [db_project])[0]
+
+
+#list every project across the user's classes, in board order
+@app.get("/projects", response_model=list[ProjectPublic])
+def list_projects(session: SessionDep, user: CurrentUser):
+    return with_task_counts(session, user_projects(session, user))
+
+
+#move a project on the projects board; returns the whole board
+@app.post("/projects/{project_id}/move", response_model=list[ProjectPublic])
+def move_project(project_id: int, move: TaskMove, session: SessionDep, user: CurrentUser):
+    project = get_project_or_404(session, project_id, user)
+    old_status = project.status
+    target = user_projects(session, user, move.status, exclude_id=project.id)
+    target.insert(min(move.index, len(target)), project)
+    renumber(target)
+    if old_status != move.status:
+        renumber(user_projects(session, user, old_status, exclude_id=project.id))
+        project.status = move.status
+    session.commit()
+    return with_task_counts(session, user_projects(session, user))
+
+
+#get one project
+@app.get("/projects/{project_id}", response_model=ProjectPublic)
+def get_project(project_id: int, session: SessionDep, user: CurrentUser):
+    return with_task_counts(session, [get_project_or_404(session, project_id, user)])[0]
+
+
+#edit a project - only the fields sent are changed
+@app.patch("/projects/{project_id}", response_model=ProjectPublic)
+def update_project(project_id: int, changes: ProjectUpdate, session: SessionDep, user: CurrentUser):
+    project = get_project_or_404(session, project_id, user)
+    project.sqlmodel_update(changes.model_dump(exclude_unset=True))
+    session.add(project)
+    session.commit()
+    session.refresh(project)
+    return with_task_counts(session, [project])[0]
+
+
+#delete a project (its tasks and notes are deleted too)
+@app.delete("/projects/{project_id}", status_code=204)
+def delete_project(project_id: int, session: SessionDep, user: CurrentUser):
+    project = get_project_or_404(session, project_id, user)
+    status = project.status
+    session.delete(project)
+    renumber(user_projects(session, user, status, exclude_id=project_id))
+    session.commit()
+
+
+# ---------- project tasks (kanban cards) ----------
+
+#list a project's tasks, in board order (group by status on the client)
+@app.get("/projects/{project_id}/tasks", response_model=list[TaskPublic])
+def list_tasks(project_id: int, session: SessionDep, user: CurrentUser):
+    get_project_or_404(session, project_id, user)
+    return project_tasks(session, project_id)
+
+
+#add a task to the bottom of a column
+@app.post("/projects/{project_id}/tasks", status_code=201, response_model=TaskPublic)
+def create_task(project_id: int, task: TaskCreate, session: SessionDep, user: CurrentUser):
+    get_project_or_404(session, project_id, user)
+    position = len(column_tasks(session, project_id, task.status))
+    db_task = ProjectTask.model_validate(
+        task,
+        update={
+            "project_id": project_id,
+            "position": position,
+            "completed_at": datetime.now(timezone.utc) if task.status == TaskStatus.done else None,
+        },
+    )
+    session.add(db_task)
+    session.commit()
+    session.refresh(db_task)
+    return db_task
+
+
+# Must be defined ABOVE /tasks/{task_id}, or "due" is read as an id
+#unfinished tasks due within the next N days across all projects (overdue included) - used by Today
+@app.get("/tasks/due", response_model=list[TaskDue])
+def due_tasks(
+    session: SessionDep,
+    user: CurrentUser,
+    days: Annotated[int, Query(ge=1, le=365)] = 7,
+):
+    cutoff = datetime.now(timezone.utc) + timedelta(days=days)
+    statement = (
+        select(ProjectTask, Project)
+        .join(Project)
+        .join(Classes)
+        .where(Classes.user_id == user.id)
+        .where(ProjectTask.status != TaskStatus.done)
+        .where(col(ProjectTask.due_date).is_not(None))
+        .where(col(ProjectTask.due_date) <= cutoff)
+        .order_by(col(ProjectTask.due_date))
+    )
+    return [
+        TaskDue.model_validate(task, update={"project_name": project.name, "class_id": project.class_id})
+        for task, project in session.exec(statement).all()
+    ]
+
+
+#edit a task's title, details or due date
+@app.patch("/tasks/{task_id}", response_model=TaskPublic)
+def update_task(task_id: int, changes: TaskUpdate, session: SessionDep, user: CurrentUser):
+    task = get_task_or_404(session, task_id, user)
+    task.sqlmodel_update(changes.model_dump(exclude_unset=True))
+    session.add(task)
+    session.commit()
+    session.refresh(task)
+    return task
+
+
+#move a task to a column and position (drag and drop); returns the whole board
+@app.post("/tasks/{task_id}/move", response_model=list[TaskPublic])
+def move_task(task_id: int, move: TaskMove, session: SessionDep, user: CurrentUser):
+    task = get_task_or_404(session, task_id, user)
+    old_status = task.status
+
+    # Put the task into the target column at the requested index, then renumber that column
+    # 0..n-1. Renumbering on every move keeps the order exact and self-healing: any gaps or
+    # ties (e.g. from two tabs moving cards at once) are fixed by the next move.
+    target = column_tasks(session, task.project_id, move.status, exclude_id=task.id)
+    target.insert(min(move.index, len(target)), task)
+    for position, t in enumerate(target):
+        t.position = position
+        session.add(t)
+
+    if old_status != move.status:
+        for position, t in enumerate(column_tasks(session, task.project_id, old_status, exclude_id=task.id)):
+            t.position = position
+            session.add(t)
+        task.status = move.status
+        task.completed_at = datetime.now(timezone.utc) if move.status == TaskStatus.done else None
+
+    session.commit()
+    return project_tasks(session, task.project_id)
+
+
+#delete a task (the rest of its column closes the gap)
+@app.delete("/tasks/{task_id}", status_code=204)
+def delete_task(task_id: int, session: SessionDep, user: CurrentUser):
+    task = get_task_or_404(session, task_id, user)
+    project_id, status = task.project_id, task.status
+    session.delete(task)
+    for position, t in enumerate(column_tasks(session, project_id, status, exclude_id=task_id)):
+        t.position = position
+        session.add(t)
+    session.commit()
+
+
+# ---------- project notes ----------
+
+#list a project's notes, most recently edited first
+@app.get("/projects/{project_id}/notes", response_model=list[ProjectNotePublic])
+def list_project_notes(project_id: int, session: SessionDep, user: CurrentUser):
+    get_project_or_404(session, project_id, user)
+    statement = (
+        select(ProjectNote)
+        .where(ProjectNote.project_id == project_id)
+        .order_by(col(ProjectNote.updated_at).desc(), col(ProjectNote.id).desc())
+    )
+    return session.exec(statement).all()
+
+
+#add a note to a project (may start blank)
+@app.post("/projects/{project_id}/notes", status_code=201, response_model=ProjectNotePublic)
+def create_project_note(project_id: int, note: ProjectNoteCreate, session: SessionDep, user: CurrentUser):
+    get_project_or_404(session, project_id, user)
+    db_note = ProjectNote.model_validate(note, update={"project_id": project_id})
+    session.add(db_note)
+    session.commit()
+    session.refresh(db_note)
+    return db_note
+
+
+#edit a project note's title and/or body
+@app.patch("/project-notes/{note_id}", response_model=ProjectNotePublic)
+def update_project_note(note_id: int, changes: ProjectNoteUpdate, session: SessionDep, user: CurrentUser):
+    note = get_project_note_or_404(session, note_id, user)
+    note.sqlmodel_update(changes.model_dump(exclude_unset=True))
+    note.updated_at = datetime.now(timezone.utc)
+    session.add(note)
+    session.commit()
+    session.refresh(note)
+    return note
+
+
+#delete a project note
+@app.delete("/project-notes/{note_id}", status_code=204)
+def delete_project_note(note_id: int, session: SessionDep, user: CurrentUser):
+    session.delete(get_project_note_or_404(session, note_id, user))
     session.commit()
